@@ -1,0 +1,1911 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RPS // Arena</title>
+<style>
+  :root {
+    --bg: #07090f; --glass: rgba(18, 24, 38, 0.36); --glass-hi: rgba(28, 36, 56, 0.7);
+    --line: rgba(0, 229, 255, 0.16); --line-hi: rgba(0, 229, 255, 0.45);
+    --cyan: #00e5ff; --magenta: #ff2bd6; --lime: #b6ff3b; --amber: #ffc53d; --red: #ff4d6d;
+    --text: #e6f1ff; --dim: #7d8aa6; --mono: ui-monospace, "Cascadia Code", Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; color: var(--text); font-family: "Segoe UI", system-ui, sans-serif;
+    background: var(--bg);
+  }
+  /* background: slow aurora glow + vignette (pure decoration, no game meaning) */
+  .aurora { position: fixed; inset: -20%; z-index: -2; pointer-events: none; filter: blur(60px); opacity: 0.75;
+    background:
+      radial-gradient(40% 35% at 20% 25%, rgba(255, 43, 214, 0.35), transparent 70%),
+      radial-gradient(45% 40% at 80% 30%, rgba(0, 229, 255, 0.30), transparent 70%),
+      radial-gradient(40% 40% at 55% 85%, rgba(120, 80, 255, 0.28), transparent 70%);
+    animation: drift 28s ease-in-out infinite alternate; }
+  @keyframes drift {
+    0%   { transform: translate(0, 0) rotate(0deg) scale(1); }
+    50%  { transform: translate(4%, -3%) rotate(8deg) scale(1.08); }
+    100% { transform: translate(-4%, 3%) rotate(-6deg) scale(1.02); }
+  }
+  .vignette { position: fixed; inset: 0; z-index: -1; pointer-events: none;
+    background: radial-gradient(120% 90% at 50% 40%, transparent 55%, rgba(0, 0, 0, 0.7)); }
+  @media (prefers-reduced-motion: reduce) { .aurora { animation: none; } }
+  /* slow pc (no gpu): the page switches this on by itself, see goLite(). no animated blur, no backdrop blur */
+  .lite .aurora { animation: none; filter: none; }
+  .lite .glass { backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: none; background: rgba(14, 16, 30, 0.5); }
+  .lite .timer .arc, .lite .dot { filter: none; animation: none; }
+  .glass {
+    background: var(--glass); border: 1px solid var(--line); border-radius: 14px;
+    backdrop-filter: blur(14px) saturate(140%); -webkit-backdrop-filter: blur(14px) saturate(140%);
+    box-shadow: 0 10px 40px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  }
+  .label { font: 600 11px/1 var(--mono); letter-spacing: 0.18em; text-transform: uppercase; color: var(--dim); }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+  /* ---------- header ---------- */
+  header { display: flex; align-items: center; gap: 20px; padding: 18px 28px; margin: 18px 24px 0; }
+  .logo { font: 800 26px/1 var(--mono); letter-spacing: 0.08em; }
+  .logo b { color: var(--cyan); text-shadow: 0 0 18px rgba(0, 229, 255, 0.7); }
+  .logo i { color: var(--magenta); font-style: normal; text-shadow: 0 0 18px rgba(255, 43, 214, 0.6); }
+  #mode { font: 600 12px/1 var(--mono); padding: 6px 10px; border: 1px solid var(--line-hi); border-radius: 999px; color: var(--cyan); }
+  .spacer { flex: 1; }
+  .live { display: flex; align-items: center; gap: 8px; font: 600 12px/1 var(--mono); color: var(--dim); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--lime); box-shadow: 0 0 10px var(--lime); animation: pulse 1.6s infinite; }
+  .dot.off { background: var(--red); box-shadow: 0 0 10px var(--red); animation: none; }
+  @keyframes pulse { 50% { opacity: 0.35; } }
+  .hud { display: flex; align-items: center; gap: 20px; }
+  .menus { display: flex; gap: 12px; }
+  .menus label { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  /* oupi looks: Look + Title stacked on the right of the header */
+  .menus { flex-direction: column; gap: 6px; }
+  .menus select { width: 120px; padding: 5px 8px; }
+  #play .hud { margin-left: auto; padding-left: 18px; border-left: 1px solid var(--line); }
+  .timer { position: relative; width: 64px; height: 64px; }
+  .timer svg { transform: rotate(-90deg); }
+  .timer circle { fill: none; stroke-width: 5; }
+  .timer .track { stroke: rgba(255, 255, 255, 0.07); }
+  .timer .arc { stroke: var(--cyan); stroke-linecap: round; filter: drop-shadow(0 0 6px var(--cyan)); transition: stroke-dashoffset 0.35s linear; }
+  .timer .num { position: absolute; inset: 0; display: grid; place-items: center; font: 700 15px/1 var(--mono); }
+  #roundno { font: 700 22px/1 var(--mono); }
+
+  /* ---------- layout ---------- */
+  main { display: flex; flex-direction: column; gap: 20px; padding: 20px 24px 28px; }
+  .feeds { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  @media (max-width: 900px) { .feeds { grid-template-columns: 1fr; } }
+  section { padding: 18px 20px; }
+
+  /* ---------- hero: the arena core orb with the players orbiting it ---------- */
+  .hero { position: relative; height: clamp(600px, 68vh, 780px); overflow: hidden; }
+  #orb { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .hero-text { position: absolute; left: 24px; top: 20px; pointer-events: none; }
+  .legend { position: absolute; left: 24px; bottom: 16px; font-size: 10px; opacity: 0.7; pointer-events: none; letter-spacing: 0.12em; }
+  #winat { position: absolute; right: 24px; top: 50px; pointer-events: none; }
+  #reason { font: 700 30px/1.2 var(--mono); letter-spacing: 0.02em; margin-top: 6px; }
+  #reason.win { color: var(--lime); text-shadow: 0 0 16px rgba(182, 255, 59, 0.45); }
+  #reason.draw { color: var(--amber); }
+  #champ { position: absolute; right: 24px; top: 24px; font: 800 16px/1 var(--mono); color: var(--magenta); text-shadow: 0 0 14px rgba(255, 43, 214, 0.7); letter-spacing: 0.08em; }
+  #matchup { margin-top: 6px; padding: 6px 10px; border-radius: 8px; background: rgba(0, 0, 0, 0.28); font: 12.5px/1.45 var(--mono); }
+  #matchup:empty { display: none; }
+
+  /* ---------- metrics ---------- */
+  #metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+  .metric { padding: 14px 16px; text-align: center; }
+  .metric .v { font: 700 24px/1.1 var(--mono); margin-top: 8px; }
+  .metric .v small { font-size: 12px; color: var(--dim); margin-left: 3px; }
+
+  /* ---------- join / play ---------- */
+  #play h2, .panel-title { margin: 0 0 14px; display: flex; align-items: center; justify-content: space-between; }
+  .row { display: flex; gap: 10px; }
+  input {
+    flex: 1; min-width: 0; background: rgba(0, 0, 0, 0.35); color: var(--text); border: 1px solid var(--line);
+    border-radius: 10px; padding: 11px 12px; font: 15px var(--mono); outline: none; transition: border-color 0.2s, box-shadow 0.2s;
+  }
+  input:focus { border-color: var(--cyan); box-shadow: 0 0 0 3px rgba(0, 229, 255, 0.15); }
+  button {
+    cursor: pointer; border: 1px solid var(--line-hi); border-radius: 10px; padding: 11px 16px; color: var(--text);
+    background: linear-gradient(180deg, rgba(0, 229, 255, 0.18), rgba(0, 229, 255, 0.06)); font: 700 13px var(--mono);
+    letter-spacing: 0.08em; text-transform: uppercase; transition: transform 0.1s, box-shadow 0.2s, opacity 0.2s;
+  }
+  button:hover:not(:disabled) { box-shadow: 0 0 18px rgba(0, 229, 255, 0.35); }
+  button:active:not(:disabled) { transform: scale(0.97); }
+  button:disabled { opacity: 0.35; cursor: not-allowed; }
+  button.ghost { background: transparent; border-color: var(--line); color: var(--dim); padding: 7px 10px; font-size: 11px; }
+  /* the play bar: one row under the header */
+  #play { margin: 20px 24px 0; padding: 14px 20px; display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+  #play > .label { flex: none; }
+  #joinbox { flex: 0 1 420px; }
+  .playinfo { flex: 1; min-width: 240px; }
+  #moves { display: flex; flex-wrap: wrap; gap: 10px; }
+  #moves button { padding: 9px 14px; font-size: 11px; display: flex; flex-direction: row; align-items: center; gap: 8px; }
+  #moves button .ic { font-size: 24px; letter-spacing: 0; }
+  #moves button.picked { border-color: var(--magenta); box-shadow: 0 0 20px rgba(255, 43, 214, 0.45); background: linear-gradient(180deg, rgba(255, 43, 214, 0.25), rgba(255, 43, 214, 0.06)); opacity: 1; }
+  #status { min-height: 18px; font: 13px var(--mono); color: var(--dim); }
+  #status.err { color: var(--red); }
+  #status.ok { color: var(--lime); }
+
+  /* ---------- feeds ---------- */
+  .feed { display: flex; flex-direction: column; gap: 6px; max-height: 260px; overflow: auto; }
+  .feed div { display: flex; gap: 10px; align-items: baseline; font: 12.5px/1.35 var(--mono); padding: 7px 10px; border-radius: 8px; background: rgba(255, 255, 255, 0.025); }
+  .feed .t { color: var(--dim); flex: none; }
+  .feed .mv { margin-left: auto; letter-spacing: 1px; flex: none; }
+  .feed .join { color: var(--cyan); }
+  .feed .leave { color: var(--red); }
+  .feed .match { color: var(--magenta); }
+  .feed .rw { color: var(--lime); }
+  .feed .rd { color: var(--amber); }
+  /* ---------- host settings (only shown on the game PC) ---------- */
+  #admin, #vote { margin: 14px 24px 0; padding: 14px 20px; display: flex; align-items: center; gap: 22px; flex-wrap: wrap; }
+  #vote[hidden] { display: none; }
+  #vote label { display: flex; align-items: center; gap: 8px; font: 12px var(--mono); color: var(--dim); }
+  #votetext { font: 13px var(--mono); flex: 1 1 320px; }
+  #votestatus { font: 12px var(--mono); color: var(--dim); min-width: 100px; }
+  #votestatus.err { color: var(--red); }
+  input[type=checkbox] { flex: none; width: 16px; height: 16px; padding: 0; }
+  #admin[hidden] { display: none; }
+  #admin label { display: flex; align-items: center; gap: 8px; font: 12px var(--mono); color: var(--dim); }
+  #admin .botrow { display: flex; flex-direction: column; gap: 4px; }
+  #botrows { display: flex; gap: 14px; flex-wrap: wrap; }
+  select {
+    background: rgba(0, 0, 0, 0.35); color: var(--text); border: 1px solid var(--line); border-radius: 10px;
+    padding: 8px 10px; font: 13px var(--mono); outline: none;
+  }
+  select:focus { border-color: var(--cyan); box-shadow: 0 0 0 3px rgba(0, 229, 255, 0.15); }
+  #adminstatus { font: 12px var(--mono); color: var(--dim); min-height: 16px; }
+  #adminstatus.err { color: var(--red); }
+  #adminstatus.ok { color: var(--lime); }
+  /* ---------- learn mode (the Learn menu): panels under the arena, "?" tips, message dots in the arena ---------- */
+  #learnbox { display: grid; grid-template-columns: 1fr 1fr; gap: 22px 30px; padding: 18px 22px; }
+  #learnbox[hidden], .tip[hidden], .mqtt-key .keys[hidden], .terms[hidden] { display: none; }
+  .compare { grid-column: 1 / -1; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; }
+  .compare table { width: 100%; border-collapse: collapse; margin-top: 10px; font: 12.5px/1.4 "Segoe UI", system-ui, sans-serif; }
+  .compare th, .compare td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); vertical-align: top; color: var(--dim); }
+  .compare tbody th { color: var(--text); font-weight: 600; width: 150px; }
+  .compare thead th { font: 700 12px var(--mono); letter-spacing: 0.12em; }
+  .compare .now { color: var(--text); background: rgba(255, 255, 255, 0.04); }
+  .compare thead .now { color: var(--cyan); box-shadow: inset 0 -2px 0 var(--cyan); }
+  .compare .hint { margin-top: 8px; }
+  @media (max-width: 900px) { #learnbox { grid-template-columns: 1fr; } }
+  .lp { min-width: 0; }
+  .pace { grid-column: 1 / -1; font: 12.5px/1.4 var(--mono); color: var(--dim); }
+  .pace b { color: var(--amber); }
+  .connrow { flex-basis: 100%; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding-top: 12px; border-top: 1px solid var(--line); }
+  .connrow label { display: flex; align-items: center; gap: 8px; font: 12px var(--mono); color: var(--dim); }
+  .connhint { font: 12px var(--mono); color: var(--dim); }
+  #lossrow[hidden], #lossbox[hidden], #hostlogin[hidden] { display: none; }
+  #hostlogin { margin: 14px 24px 0; padding: 14px 20px; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  main > #hostlogin { margin: 0; }
+  #hostlogin input { flex: 0 1 260px; }
+  #hoststatus { font: 12px var(--mono); color: var(--dim); }
+  #set-loss { width: 200px; accent-color: var(--cyan); }
+  #loss-val { font: 700 13px var(--mono); color: var(--text); min-width: 36px; display: inline-block; }
+  #m-conn, #m-loss { font: 700 22px/1 var(--mono); }
+  header > #play .hud #m-loss { font: 700 24px/1 var(--mono); }
+  header > #play .hud #m-conn { font: 700 24px/1 var(--mono); }
+  .how { font: 12px/1.5 "Segoe UI", system-ui, sans-serif; color: var(--dim); margin: -4px 0 12px; }
+  .mqtt-key { grid-column: 1 / -1; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; }
+  .mqtt-key .keys { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px 22px; margin-top: 10px; }
+  @media (max-width: 1100px) { .mqtt-key .keys { grid-template-columns: repeat(2, 1fr); } }
+  .mqtt-key .keys > div { font: 12.5px/1.5 "Segoe UI", system-ui, sans-serif; color: var(--dim); }
+  .mqtt-key .keys b { color: var(--text); font-weight: 600; }
+  .mqtt-key .sym { display: inline-block; margin: 0 7px 2px 0; padding: 2px 7px; border: 1px solid var(--line); border-radius: 6px;
+    font: 700 11px/1.3 var(--mono); color: var(--cyan); }
+  .mqtt-key .sym + span { display: inline; }
+  #bfeed > div { flex-wrap: wrap; row-gap: 3px; }
+  #bfeed .says { flex: 1 1 0; min-width: 0; }
+  #bfeed .says code { font: 12px var(--mono); color: var(--cyan); }
+  #bfeed .meta2 { flex-basis: 100%; padding-left: 70px; font-size: 11.5px; color: var(--dim); }
+  #bfeed .meta2 .ok { color: var(--lime); }
+  .lp .panel-title { margin-bottom: 10px; }
+  .lp .hint { font: 12px/1.5 var(--mono); color: var(--dim); margin-top: 8px; }
+  #why-list > div { display: grid; grid-template-columns: 70px 1fr; gap: 10px; font: 12.5px/1.45 var(--mono); padding: 6px 10px;
+    border-radius: 8px; background: rgba(255, 255, 255, 0.025); margin-bottom: 5px; }
+  #why-list b { color: var(--cyan); font-weight: 700; }
+  .trow { display: grid; grid-template-columns: 70px 1fr 74px; align-items: center; gap: 10px; font: 12.5px var(--mono); margin-bottom: 6px; }
+  .trow .bar { height: 8px; border-radius: 4px; background: rgba(255, 255, 255, 0.06); overflow: hidden; }
+  .trow .bar i { display: block; height: 100%; min-width: 2px; border-radius: 4px; background: var(--cyan); }
+  .trow.step .bar i { background: var(--amber); }
+  .trow.held .bar i { background: rgba(255, 255, 255, 0.18); }
+  .trow.held { color: var(--dim); }
+  .trow.total { border-top: 1px solid var(--line); padding-top: 7px; font-weight: 700; }
+  .trow .ms { text-align: right; color: var(--text); }
+  #bfeed { max-height: 300px; }
+  #bfeed .in .ok { color: var(--lime); }
+  #bfeed .denied, #blocked-list .denied { color: var(--red); }
+  #bfeed .ping, #bfeed .disconnect { color: var(--dim); }
+  #bfeed .connect { color: var(--cyan); }
+  #bfeed .meta { margin-left: auto; flex: none; color: var(--dim); }
+  #blocked-list > div { font: 12.5px/1.45 var(--mono); padding: 7px 10px; border-radius: 8px; background: rgba(255, 77, 109, 0.07); margin-bottom: 5px; }
+  #blocked-list .why { display: block; color: var(--dim); }
+  .tip { display: inline-grid; place-items: center; width: 16px; height: 16px; margin-left: 6px; border-radius: 50%; border: 1px solid var(--line-hi);
+    font: 700 10px/1 var(--mono); color: var(--text); cursor: help; position: relative; letter-spacing: 0; text-transform: none; vertical-align: 1px; }
+  .terms { display: flex; flex-wrap: wrap; gap: 8px; margin: -2px 0 10px; }
+  .terms[hidden] { display: none; }
+  .term { position: relative; display: inline-flex; align-items: center; padding: 3px 4px 3px 9px; border: 1px solid var(--line); border-radius: 999px;
+    font: 600 11px/1 var(--mono); color: var(--dim); cursor: help; }
+  .term .tip { margin-left: 6px; pointer-events: none; }
+  .term:hover::after, .term:focus::after, .tip:hover::after, .tip:focus::after { content: attr(data-tip); position: absolute; left: 50%; top: 22px; transform: translateX(-50%); width: 270px; z-index: 20;
+    padding: 9px 11px; border-radius: 8px; background: rgba(10, 10, 14, 0.96); border: 1px solid var(--line-hi); color: var(--text);
+    font: 12px/1.45 "Segoe UI", system-ui, sans-serif; letter-spacing: 0; text-transform: none; white-space: normal; text-align: left; }
+  .term:hover::after, .term:focus::after { left: 0; transform: none; }   /* chips sit at the left edge: open to the right */
+  ::-webkit-scrollbar { width: 6px; } ::-webkit-scrollbar-thumb { background: var(--line); border-radius: 3px; }
+
+  /* ---------- looks: neon (default) / oupi light (a) / oupi dark (b), picked in the header ---------- */
+  #theme { padding: 6px 8px; font-size: 12px; }
+  .logo .oupi { display: none; }
+  html[data-theme=b] .logo .neon { display: none; }
+  .logo .oupi { align-items: center; }
+  html[data-theme=b] .logo .oupi { display: inline-flex; }
+  /* the oupi logo is drawn in svg, traced from the official sticker logo */
+  .oupi-logo { height: 100px; width: auto; flex: none; filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.3)); }
+  header { position: relative; }
+  /* oupi looks: logo on the left, the game title centered in the header */
+  .oupi-title { display: inline-block; margin-left: 18px; white-space: nowrap; text-align: center; }
+  .oupi-title small { display: block; margin: 7px 0 0 !important; }
+  @media (min-width: 1250px) {
+    html[data-theme=b] .oupi-title { position: absolute; left: 50%; top: 64px; transform: translate(-50%, -50%); margin-left: 0; }
+  }
+  .logo .oupi b { margin-right: 0.35em; }
+  .logo .oupi small { font: 600 11px/1 "Segoe UI", system-ui, sans-serif; letter-spacing: 0.14em; opacity: 0.75; margin-left: 8px; }
+
+  /* b: the same dark arena, in crimson, cream and gold */
+  html[data-theme=b] {
+    --bg: #0f0c0c; --glass: rgba(30, 18, 18, 0.4); --glass-hi: rgba(48, 26, 26, 0.7);
+    --line: rgba(224, 70, 74, 0.2); --line-hi: rgba(224, 70, 74, 0.55);
+    --cyan: #e0464a; --magenta: #fdf9d8; --lime: #8fdc7a; --amber: #f2c14e; --red: #ff6b6b;
+    --text: #f3ece0; --dim: #b9a98f;
+  }
+  html[data-theme=b] .aurora { background:
+      radial-gradient(40% 35% at 20% 25%, rgba(132, 22, 23, 0.55), transparent 70%),
+      radial-gradient(45% 40% at 80% 30%, rgba(224, 70, 74, 0.25), transparent 70%),
+      radial-gradient(40% 40% at 55% 85%, rgba(242, 193, 78, 0.12), transparent 70%); }
+  html[data-theme=b] .logo b { text-shadow: 0 0 18px rgba(224, 70, 74, 0.7); }
+  html[data-theme=b] button { background: linear-gradient(180deg, rgba(224, 70, 74, 0.2), rgba(224, 70, 74, 0.06)); }
+  html[data-theme=b] button:hover:not(:disabled) { box-shadow: 0 0 18px rgba(224, 70, 74, 0.4); }
+  html[data-theme=b] #moves button.picked { box-shadow: 0 0 20px rgba(253, 249, 216, 0.4); background: linear-gradient(180deg, rgba(253, 249, 216, 0.22), rgba(253, 249, 216, 0.05)); }
+  html[data-theme=b] input:focus, html[data-theme=b] select:focus { box-shadow: 0 0 0 3px rgba(224, 70, 74, 0.2); }
+  html[data-theme=b] #champ { color: var(--amber); text-shadow: 0 0 14px rgba(242, 193, 78, 0.6); }
+  html[data-theme=b] #reason.win { text-shadow: 0 0 16px rgba(143, 220, 122, 0.4); }
+  html[data-theme=b].lite .glass { background: rgba(26, 16, 16, 0.6); }
+
+
+  /* ---------- oupi title styles, picked with the Title menu (only in the oupi looks) ---------- */
+  /* sizes are in em of one base size that shrinks a little on smaller screens */
+  .oupi-title { font-size: var(--title-size, clamp(20px, 2.55vw, 36px)); }
+  .oupi-title small { margin-top: 10px !important; }
+  html[data-theme=b] header { --tglow: rgba(224, 70, 74, 0.55); }
+  .oupi-title .tt { display: block; letter-spacing: 0; }
+  .oupi-title .sep, .oupi-title .star, .oupi-title .dash { display: none; }
+  .oupi-title small { opacity: 0.8; margin-left: 0 !important; }
+  html[data-title] .oupi-title b { text-shadow: inherit; margin-right: 0.3em; }
+  .oupi-title .tt > b { display: none; }   /* the logo already says OUPI: the title is just the game's name */
+  /* each title style fills the space between the logo and the menus (measured: width per px of size), capped so it stays
+     inside the logo row. 640px = logo + menus + padding, the rest of the window is the title's */
+  html[data-title=t13e] { --title-size: clamp(20px, calc((100vw - 640px) / 16.4), 60px); }
+  html[data-title=t11b] { --title-size: clamp(20px, calc((100vw - 640px) / 15.03), 60px); }
+  html[data-title=t7b]  { --title-size: clamp(20px, calc((100vw - 640px) / 13.49), 48px); }
+  html[data-title=t10d] { --title-size: clamp(20px, calc((100vw - 640px) / 11.16), 50px); }
+  /* 7b: serif with a warm gold glow */
+  html[data-title=t7b] .oupi-title .tt { font: 700 1.3em/1 Georgia, "Times New Roman", serif;
+    text-shadow: 0 0 8px rgba(242, 193, 78, 0.35), 0 0 20px rgba(242, 193, 78, 0.12); }
+  html[data-title=t7b] .oupi-title small { font: italic 0.45em/1 Georgia, serif; letter-spacing: 0.1em; }
+  html[data-title=t7b] .oupi-title .dash { display: inline; }
+  /* 10d: heavy OUPI + italic serif, gold glow, gold lines and stars around the subtitle */
+  html[data-title=t10d] .oupi-title .tt { font: italic 400 1.24em/1 Georgia, serif;
+    text-shadow: 0 0 8px rgba(242, 193, 78, 0.35), 0 0 20px rgba(242, 193, 78, 0.12); }
+  html[data-title=t10d] .oupi-title b { font: normal 900 1em/1 "Segoe UI Black", "Segoe UI", sans-serif; }
+  html[data-title=t10d] .oupi-title small { display: flex !important; align-items: center; justify-content: center; gap: 12px;
+    font: 700 0.36em/1 "Segoe UI", sans-serif; letter-spacing: 0.35em; text-transform: uppercase; }
+  html[data-title=t10d] .oupi-title small::before, html[data-title=t10d] .oupi-title small::after {
+    content: ""; width: 4em; height: 1px; background: linear-gradient(90deg, transparent, #f2c14e, transparent); }
+  html[data-title=t10d] .oupi-title .star { display: inline; }
+  /* 11b: serif OUPI + thin spaced caps, gold glow */
+  html[data-title=t11b] .oupi-title .tt { font: 300 0.92em/1 "Segoe UI", system-ui, sans-serif; letter-spacing: 0.24em; text-transform: uppercase;
+    text-shadow: 0 0 8px rgba(242, 193, 78, 0.35), 0 0 20px rgba(242, 193, 78, 0.12); }
+  html[data-title=t11b] .oupi-title b { font: 700 1.4em/1 Georgia, serif; letter-spacing: 0.02em; vertical-align: -0.1em; }
+  html[data-title=t11b] .oupi-title small { font: 400 0.36em/1 "Segoe UI", sans-serif; letter-spacing: 0.5em; text-transform: uppercase; }
+  html[data-title=t11b] .oupi-title .sep { display: inline; }
+  /* 13e: engraved spaced caps, pressed into the header with a soft light edge */
+  html[data-title=t13e] .oupi-title .tt { font: 600 0.96em/1 "Segoe UI", system-ui, sans-serif; letter-spacing: 0.24em; text-transform: uppercase; }
+  html[data-title=t13e][data-theme=b] .oupi-title .tt, html[data-title=t13e][data-theme=b] .oupi-title b { color: #4a2020;
+    text-shadow: 0 1px 0 rgba(255, 255, 255, 0.3), 0 -1px 0 #000, 0 0 10px rgba(224, 70, 74, 0.2); }
+  html[data-title=t13e] .oupi-title small { font: 400 0.36em/1 "Segoe UI", sans-serif; letter-spacing: 0.5em; text-transform: uppercase; }
+  html[data-title=t13e] .oupi-title .sep { display: inline; }
+  /* the title menu only matters in the oupi looks */
+  html[data-theme=neon] #titlepick { display: none; }
+  html[data-theme=b] #mode { display: none; }   /* no RPS tag in oupi dark */
+  /* oupi dark: the corner keeps the last match winners instead of a quick flash + the first-to text */
+  #lastwins { display: none; }
+  #winat, #champ { display: none; }
+  #lastwins { display: block; position: absolute; right: 24px; top: 22px; min-width: 190px; text-align: right; pointer-events: none; }
+  #lastwins .label { margin-bottom: 10px; }
+  #lastwins-list > div { display: flex; justify-content: flex-end; align-items: baseline; gap: 12px; margin-top: 7px; }
+  #lastwins-list .who { font: 800 17px/1.1 var(--mono); color: var(--amber); letter-spacing: 0.04em; }
+  #lastwins-list .at { font: 12px/1 var(--mono); color: var(--dim); }
+  #lastwins-list .older .who { color: var(--text); opacity: 0.75; font-size: 14px; }
+  #lastwins-list .new .who { text-shadow: 0 0 10px rgba(242, 193, 78, 0.6); }
+  #lastwins-list .none { font: 13px var(--mono); color: var(--dim); }
+  #metrics[hidden] { display: none; }
+  /* draws + round time as small stats beside the round number */
+  /* the readings sit flat in the header in every look, also in slow-pc (lite) mode, which gives other glass panels a background */
+  header .glass.metric, .lite header .glass.metric { background: none !important; box-shadow: none !important; }
+  header .metric { padding: 0; background: none; border: 0; border-radius: 0; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; text-align: left; }
+  header .metric .v { font: 700 22px/1 var(--mono); margin-top: 0; }
+  /* the stats in the play row: each in its own column with a thin divider, label above a bigger number */
+  header > #play .hud { gap: 0; border-left: 0; padding-left: 0; }
+  header > #play .hud > * { padding: 2px 20px; border-left: 1px solid var(--line); }
+  header > #play #joinbox { flex: 0 1 330px; }
+  header > #play .playinfo { min-width: 150px; }
+  header > #play { flex-wrap: nowrap; }
+  /* live sits at the far right of the readings, simple dot + LIVE, centered */
+  header > #play .hud > .live { border-left: 0; padding: 0 0 0 22px; align-self: center; }
+  header > #play .hud > .timer { border-left: 0; padding: 0 0 0 8px; box-sizing: content-box; }
+  header > #play .hud .label { display: block; margin-bottom: 7px; }
+  header > #play .hud .v, header > #play .hud #roundno { font: 700 24px/1 var(--mono); }
+  header > #play .hud .v small { font-size: 12px; margin-left: 3px; }
+  /* oupi dark: the play bar is the header's second row, game settings sit at the bottom of the page */
+  header { flex-wrap: wrap; row-gap: 0; column-gap: 24px; padding: 14px 32px 12px; }
+  header .logo { display: flex; }
+  header > .hud { gap: 22px; }
+  header .menus { gap: 8px; }
+  header > #play { flex-basis: 100%; margin: 8px 0 0; padding: 10px 0 0; gap: 20px; border: 0; border-top: 1px solid var(--line);
+    border-radius: 0; background: none; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
+  main > #admin { margin: 0; }
+</style>
+<script>
+  // set the look before the page draws, so there's no flash of the wrong colors
+  (function () {
+    let t = 'neon';
+    try { t = localStorage.getItem('rps-theme') || 'neon'; } catch (e) {}
+    if (t === 'a') t = 'b';   // the light look was removed: open it as oupi dark
+    if (!['neon', 'b'].includes(t)) t = 'neon';
+    document.documentElement.dataset.theme = t;
+    if (t !== 'neon') document.title = 'OUPI Rock Paper Scissors';
+    let ti = 't13e';
+    try { ti = localStorage.getItem('rps-title') || 't13e'; } catch (e) {}
+    if (!['t13e', 't11b', 't7b', 't10d'].includes(ti)) ti = 't13e';
+    document.documentElement.dataset.title = ti;
+    let ln = 'off';
+    try { ln = localStorage.getItem('rps-learn') === 'on' ? 'on' : 'off'; } catch (e) {}
+    document.documentElement.dataset.learn = ln;
+  })();
+</script>
+</head>
+<body>
+<div class="aurora"></div>
+<div class="vignette"></div>
+
+<header class="glass">
+  <div class="logo"><span class="neon"><b>RPS</b> <i>//</i> ARENA</span><span class="oupi"><svg class="oupi-logo" viewBox="-14 -14 640 336" role="img" aria-label="OU Polytechnic Institute"> <path d="M9.0 7.0 L7.0 10.0 L8.0 14.0 L8.0 55.0 L7.0 56.0 L7.0 64.0 L12.0 66.0 L187.0 66.0 L189.0 68.0 L189.0 227.0 C189.7 227.5 191.8 229.8 193.0 230.0 C194.2 230.2 194.2 228.7 196.0 228.0 C197.8 227.3 201.3 226.3 204.0 226.0 C206.7 225.7 210.2 225.8 212.0 226.0 C213.8 226.2 212.8 225.2 215.0 227.0 C217.2 228.8 222.8 235.2 225.0 237.0 C227.2 238.8 226.7 237.8 228.0 238.0 C229.3 238.2 230.5 238.7 233.0 238.0 C235.5 237.3 240.5 234.7 243.0 234.0 C245.5 233.3 246.5 233.5 248.0 234.0 C249.5 234.5 251.2 236.0 252.0 237.0 C252.8 238.0 251.8 238.5 253.0 240.0 C254.2 241.5 257.2 244.5 259.0 246.0 C260.8 247.5 260.3 248.7 264.0 249.0 C267.7 249.3 276.7 246.0 281.0 248.0 C285.3 250.0 288.0 258.7 290.0 261.0 C292.0 263.3 290.2 262.8 293.0 262.0 C295.8 261.2 303.8 257.0 307.0 256.0 C310.2 255.0 310.3 255.5 312.0 256.0 C313.7 256.5 316.0 258.0 317.0 259.0 C318.0 260.0 316.2 259.3 318.0 262.0 C319.8 264.7 325.3 272.5 328.0 275.0 C330.7 277.5 332.3 276.8 334.0 277.0 C335.7 277.2 335.0 276.0 338.0 276.0 C341.0 276.0 347.0 275.2 352.0 277.0 C357.0 278.8 364.2 284.8 368.0 287.0 C371.8 289.2 371.7 289.7 375.0 290.0 C378.3 290.3 384.8 289.7 388.0 289.0 C391.2 288.3 391.3 286.5 394.0 286.0 C396.7 285.5 400.8 285.0 404.0 286.0 C407.2 287.0 410.8 290.8 413.0 292.0 C415.2 293.2 415.8 293.2 417.0 293.0 C418.2 292.8 419.0 291.3 420.0 291.0 C421.0 290.7 421.0 292.0 423.0 291.0 C425.0 290.0 428.7 286.0 432.0 285.0 C435.3 284.0 439.0 284.0 443.0 285.0 C447.0 286.0 451.7 289.8 456.0 291.0 C460.3 292.2 464.7 292.7 469.0 292.0 C473.3 291.3 478.2 288.8 482.0 287.0 C485.8 285.2 489.8 282.0 492.0 281.0 C494.2 280.0 493.8 281.3 495.0 281.0 C496.2 280.7 496.7 279.3 499.0 279.0 C501.3 278.7 506.2 278.5 509.0 279.0 C511.8 279.5 513.0 281.2 516.0 282.0 C519.0 282.8 523.0 285.0 527.0 284.0 C531.0 283.0 536.3 277.3 540.0 276.0 C543.7 274.7 545.5 274.8 549.0 276.0 C552.5 277.2 557.8 280.8 561.0 283.0 C564.2 285.2 565.5 287.5 568.0 289.0 C570.5 290.5 573.3 290.7 576.0 292.0 C578.7 293.3 581.7 296.0 584.0 297.0 C586.3 298.0 587.8 297.3 590.0 298.0 C592.2 298.7 595.5 300.5 597.0 301.0 C598.5 301.5 598.7 301.0 599.0 301.0 L602.0 298.0 L602.0 152.0 L582.0 51.0 L580.0 12.0 L574.0 7.0 Z" fill="#fff" stroke="#cfcfcf" stroke-width="29" stroke-linejoin="round"/> <path d="M9.0 7.0 L7.0 10.0 L8.0 14.0 L8.0 55.0 L7.0 56.0 L7.0 64.0 L12.0 66.0 L187.0 66.0 L189.0 68.0 L189.0 227.0 C189.7 227.5 191.8 229.8 193.0 230.0 C194.2 230.2 194.2 228.7 196.0 228.0 C197.8 227.3 201.3 226.3 204.0 226.0 C206.7 225.7 210.2 225.8 212.0 226.0 C213.8 226.2 212.8 225.2 215.0 227.0 C217.2 228.8 222.8 235.2 225.0 237.0 C227.2 238.8 226.7 237.8 228.0 238.0 C229.3 238.2 230.5 238.7 233.0 238.0 C235.5 237.3 240.5 234.7 243.0 234.0 C245.5 233.3 246.5 233.5 248.0 234.0 C249.5 234.5 251.2 236.0 252.0 237.0 C252.8 238.0 251.8 238.5 253.0 240.0 C254.2 241.5 257.2 244.5 259.0 246.0 C260.8 247.5 260.3 248.7 264.0 249.0 C267.7 249.3 276.7 246.0 281.0 248.0 C285.3 250.0 288.0 258.7 290.0 261.0 C292.0 263.3 290.2 262.8 293.0 262.0 C295.8 261.2 303.8 257.0 307.0 256.0 C310.2 255.0 310.3 255.5 312.0 256.0 C313.7 256.5 316.0 258.0 317.0 259.0 C318.0 260.0 316.2 259.3 318.0 262.0 C319.8 264.7 325.3 272.5 328.0 275.0 C330.7 277.5 332.3 276.8 334.0 277.0 C335.7 277.2 335.0 276.0 338.0 276.0 C341.0 276.0 347.0 275.2 352.0 277.0 C357.0 278.8 364.2 284.8 368.0 287.0 C371.8 289.2 371.7 289.7 375.0 290.0 C378.3 290.3 384.8 289.7 388.0 289.0 C391.2 288.3 391.3 286.5 394.0 286.0 C396.7 285.5 400.8 285.0 404.0 286.0 C407.2 287.0 410.8 290.8 413.0 292.0 C415.2 293.2 415.8 293.2 417.0 293.0 C418.2 292.8 419.0 291.3 420.0 291.0 C421.0 290.7 421.0 292.0 423.0 291.0 C425.0 290.0 428.7 286.0 432.0 285.0 C435.3 284.0 439.0 284.0 443.0 285.0 C447.0 286.0 451.7 289.8 456.0 291.0 C460.3 292.2 464.7 292.7 469.0 292.0 C473.3 291.3 478.2 288.8 482.0 287.0 C485.8 285.2 489.8 282.0 492.0 281.0 C494.2 280.0 493.8 281.3 495.0 281.0 C496.2 280.7 496.7 279.3 499.0 279.0 C501.3 278.7 506.2 278.5 509.0 279.0 C511.8 279.5 513.0 281.2 516.0 282.0 C519.0 282.8 523.0 285.0 527.0 284.0 C531.0 283.0 536.3 277.3 540.0 276.0 C543.7 274.7 545.5 274.8 549.0 276.0 C552.5 277.2 557.8 280.8 561.0 283.0 C564.2 285.2 565.5 287.5 568.0 289.0 C570.5 290.5 573.3 290.7 576.0 292.0 C578.7 293.3 581.7 296.0 584.0 297.0 C586.3 298.0 587.8 297.3 590.0 298.0 C592.2 298.7 595.5 300.5 597.0 301.0 C598.5 301.5 598.7 301.0 599.0 301.0 L602.0 298.0 L602.0 152.0 L582.0 51.0 L580.0 12.0 L574.0 7.0 Z" fill="#fff" stroke="#fff" stroke-width="25" stroke-linejoin="round"/> <path d="M9.0 7.0 L7.0 10.0 L8.0 14.0 L8.0 55.0 L7.0 56.0 L7.0 64.0 L12.0 66.0 L187.0 66.0 L189.0 68.0 L189.0 227.0 C189.7 227.5 191.8 229.8 193.0 230.0 C194.2 230.2 194.2 228.7 196.0 228.0 C197.8 227.3 201.3 226.3 204.0 226.0 C206.7 225.7 210.2 225.8 212.0 226.0 C213.8 226.2 212.8 225.2 215.0 227.0 C217.2 228.8 222.8 235.2 225.0 237.0 C227.2 238.8 226.7 237.8 228.0 238.0 C229.3 238.2 230.5 238.7 233.0 238.0 C235.5 237.3 240.5 234.7 243.0 234.0 C245.5 233.3 246.5 233.5 248.0 234.0 C249.5 234.5 251.2 236.0 252.0 237.0 C252.8 238.0 251.8 238.5 253.0 240.0 C254.2 241.5 257.2 244.5 259.0 246.0 C260.8 247.5 260.3 248.7 264.0 249.0 C267.7 249.3 276.7 246.0 281.0 248.0 C285.3 250.0 288.0 258.7 290.0 261.0 C292.0 263.3 290.2 262.8 293.0 262.0 C295.8 261.2 303.8 257.0 307.0 256.0 C310.2 255.0 310.3 255.5 312.0 256.0 C313.7 256.5 316.0 258.0 317.0 259.0 C318.0 260.0 316.2 259.3 318.0 262.0 C319.8 264.7 325.3 272.5 328.0 275.0 C330.7 277.5 332.3 276.8 334.0 277.0 C335.7 277.2 335.0 276.0 338.0 276.0 C341.0 276.0 347.0 275.2 352.0 277.0 C357.0 278.8 364.2 284.8 368.0 287.0 C371.8 289.2 371.7 289.7 375.0 290.0 C378.3 290.3 384.8 289.7 388.0 289.0 C391.2 288.3 391.3 286.5 394.0 286.0 C396.7 285.5 400.8 285.0 404.0 286.0 C407.2 287.0 410.8 290.8 413.0 292.0 C415.2 293.2 415.8 293.2 417.0 293.0 C418.2 292.8 419.0 291.3 420.0 291.0 C421.0 290.7 421.0 292.0 423.0 291.0 C425.0 290.0 428.7 286.0 432.0 285.0 C435.3 284.0 439.0 284.0 443.0 285.0 C447.0 286.0 451.7 289.8 456.0 291.0 C460.3 292.2 464.7 292.7 469.0 292.0 C473.3 291.3 478.2 288.8 482.0 287.0 C485.8 285.2 489.8 282.0 492.0 281.0 C494.2 280.0 493.8 281.3 495.0 281.0 C496.2 280.7 496.7 279.3 499.0 279.0 C501.3 278.7 506.2 278.5 509.0 279.0 C511.8 279.5 513.0 281.2 516.0 282.0 C519.0 282.8 523.0 285.0 527.0 284.0 C531.0 283.0 536.3 277.3 540.0 276.0 C543.7 274.7 545.5 274.8 549.0 276.0 C552.5 277.2 557.8 280.8 561.0 283.0 C564.2 285.2 565.5 287.5 568.0 289.0 C570.5 290.5 573.3 290.7 576.0 292.0 C578.7 293.3 581.7 296.0 584.0 297.0 C586.3 298.0 587.8 297.3 590.0 298.0 C592.2 298.7 595.5 300.5 597.0 301.0 C598.5 301.5 598.7 301.0 599.0 301.0 L602.0 298.0 L602.0 152.0 L582.0 51.0 L580.0 12.0 L574.0 7.0 Z" fill="none" stroke="#970128" stroke-width="5" stroke-linejoin="round"/> <g fill="#970128"> <path fill-rule="evenodd" d="M240.5 134.5a45.5 45 0 1 0 91 0a45.5 45 0 1 0 -91 0Z M267.5 134.5a19 21 0 1 0 38 0a19 21 0 1 0 -38 0Z"/> <path d="M342 90 V141.5 A37.5 37.5 0 0 0 417 141.5 V90 H392 V143.5 A11.5 11.5 0 0 1 369 143.5 V90 Z"/> </g> <g fill="none" stroke="#970128" stroke-width="5" stroke-linejoin="round"> <path d="M431.5 91.5 H472 A33.5 33.5 0 0 1 472 158.5 H456 V176.5 H431.5 Z M456.5 113 H466 A12.5 12.5 0 0 1 466 138 H456.5 Z"/> <rect x="518.5" y="91.5" width="24" height="85"/> </g> <text x="392.5" y="73" text-anchor="middle" fill="#970128" font-family="Georgia,'Times New Roman',serif" font-size="18" textLength="215" lengthAdjust="spacingAndGlyphs"><tspan font-style="italic">The</tspan> UNIVERSITY <tspan font-style="italic">of</tspan> OKLAHOMA</text> <text x="393.5" y="206.5" text-anchor="middle" fill="#970128" font-family="'Segoe UI',Arial,sans-serif" font-weight="700" font-size="17.5" textLength="297" lengthAdjust="spacingAndGlyphs">POLYTECHNIC INSTITUTE</text> </svg><span class="oupi-title"><span class="tt"><b>OUPI</b>Rock<span class="sep"> ·</span> Paper<span class="sep"> ·</span> Scissors</span><small><span class="dash">— </span><span class="star">✦ </span>Networking<span class="star"> ✦</span><span class="dash"> —</span></small></span></span></div>
+  <span id="mode">RPS</span>
+  <div class="spacer"></div>
+  <div class="hud" id="hud">
+  <div id="roundbox">
+    <div class="label">Round</div>
+    <div id="roundno">--</div>
+  </div>
+  <div class="timer" id="timerbox" title="time left to move">
+    <svg width="64" height="64"><circle class="track" cx="32" cy="32" r="27"/><circle class="arc" id="arc" cx="32" cy="32" r="27"/></svg>
+    <div class="num" id="left">--</div>
+  </div>
+  <div id="connbox" title="how the game is connected (the host picks it in Game settings)"><div class="label">Connection</div><div id="m-conn">--</div></div>
+  <div id="lossbox" hidden title="udp only: the share of game packets dropped on purpose"><div class="label">Packet loss</div><div id="m-loss">0%</div></div>
+  <div class="live"><span class="dot" id="dot"></span><span id="conn">CONNECTING</span></div>
+  <div class="menus">
+  <label class="label" title="page colors, only for this browser">Look
+    <select id="theme">
+      <option value="neon">Neon</option>
+      <option value="b">OUPI dark</option>
+    </select>
+  </label>
+  <label class="label" id="titlepick" title="title style, only for this browser">Title
+    <select id="titlesel">
+      <option value="t13e">Engraved</option>
+      <option value="t11b">Gold caps</option>
+      <option value="t7b">Gold serif</option>
+      <option value="t10d">Gold lines</option>
+    </select>
+  </label>
+  <label class="label" title="learn mode: explains what the network is doing, only for this browser">Learn
+    <select id="learnsel">
+      <option value="off">Off</option>
+      <option value="on">On</option>
+    </select>
+  </label>
+  </div>
+  </div>
+</header>
+
+<!-- play bar: join + your moves, right under the header -->
+<section class="glass" id="play">
+  <span class="label">Play</span>
+  <div id="joinbox">
+    <div class="row">
+      <input id="name" maxlength="16" placeholder="your player name" autocomplete="off" spellcheck="false">
+      <button id="join">Join</button>
+    </div>
+  </div>
+  <div id="movebox" hidden>
+    <div id="moves"></div>
+  </div>
+  <div class="playinfo">
+    <div id="status">pick a name to play against the bots</div>
+    <div id="matchup"></div>
+  </div>
+  <button class="ghost" id="leave" hidden>Leave</button>
+</section>
+
+<!-- host settings: the page asks /admin/state, which only answers on the game PC, so students never see this -->
+<section class="glass" id="admin" hidden>
+  <span class="label">Game settings</span>
+  <label>First to <select id="set-win"></select> wins</label>
+  <label>Round time <select id="set-secs"></select> s</label>
+  <div id="botrows"></div>
+  <button id="apply">Apply</button>
+  <div class="connrow">
+    <label>Connection
+      <select id="set-transport">
+        <option value="mqtt">MQTT (through the broker)</option>
+        <option value="tcp">TCP (direct to the game server)</option>
+        <option value="udp">UDP (single packets, no guarantee)</option>
+      </select>
+    </label>
+    <button id="switch">Switch</button>
+    <span class="connhint">switching restarts the whole game on the new connection: scores reset, the page reconnects by itself</span>
+  </div>
+  <div class="connrow" id="lossrow" hidden>
+    <label>UDP packet loss <input type="range" id="set-loss" min="0" max="50" step="5" value="0"> <b id="loss-val">0%</b></label>
+    <span class="connhint">drops this share of the round, move and result packets on purpose. changes right away, no restart</span>
+  </div>
+  <div id="adminstatus"></div>
+</section>
+
+<!-- server mode only: the host logs in here to get Game settings (at the game pc itself no login is needed) -->
+<section class="glass" id="hostlogin" hidden>
+  <span class="label">Host</span>
+  <input type="password" id="hostpw" maxlength="200" placeholder="host password" autocomplete="current-password">
+  <button id="hostgo">Log in</button>
+  <span id="hoststatus">running a server? the host password is in the server's log</span>
+</section>
+
+<!-- players' vote: shown only to someone who has joined, and only when the host turned voting on -->
+<section class="glass" id="vote" hidden>
+  <span class="label">Vote</span>
+  <div id="votetext"></div>
+  <label>First to <select id="v-win"></select> wins</label>
+  <label>Round time <select id="v-secs"></select> s</label>
+  <label>Opponents <select id="v-opp"></select></label>
+  <button id="v-propose">Suggest</button>
+  <button id="v-yes" hidden>Vote yes</button>
+  <div id="votestatus"></div>
+</section>
+
+<main>
+    <div class="glass hero">
+      <canvas id="orb" aria-hidden="true"></canvas>
+      <div class="hero-text">
+        <div class="label" id="lastlabel">Last round</div>
+        <div id="reason">waiting for players...</div>
+      </div>
+      <div id="champ"></div>
+      <div class="legend label">cards = players + their pick · lines = link to server · ring = round clock · thin green outline = turn winner · beam + burst = match winner</div>
+      <div class="label" id="winat"></div>
+      <div id="lastwins"><div class="label">Last match winners</div><div id="lastwins-list"></div></div>
+      <ul class="sr" id="roster" aria-label="players"></ul>
+    </div>
+
+    <!-- learn mode: only shown when the Learn menu is On. a bot's reason only arrives once its round is over -->
+    <section class="glass" id="learnbox" hidden>
+      <div class="pace" id="pace-note"></div>
+      <div class="mqtt-key"><div class="label">What this shows about MQTT</div><div class="keys" data-t="mqtt"><div><span class="sym">●</span><span><b>The center of the arena</b> is the broker. Every message goes through it.</span></div><div><span class="sym">rps/moves/bob</span><span><b>A topic</b> is the address a message is sent to, like a channel name.</span></div><div><span class="sym">→ in</span><span><b>Dots flying in</b> are players publishing: each move is its own message.</span></div><div><span class="sym">← out</span><span><b>Green dots flying out</b> are fan-out: the broker copies one result to every subscriber.</span></div><div><span class="sym">✓</span><span><b>A check mark</b> is QoS 1: the broker confirmed it got the message.</span></div><div><span class="sym">ping</span><span><b>&quot;Still connected&quot;</b> is keepalive: quiet clients ping so the broker knows they&#x27;re there.</span></div><div><span class="sym">✕</span><span><b>Blocked</b> is the ACL: the broker refusing a message sent under someone else&#x27;s name.</span></div><div><span class="sym">ms</span><span><b>Milliseconds</b> in the timing panel are latency: how long a message took to arrive.</span></div></div><div class="keys" data-t="tcp" hidden><div><span class="sym">●</span><span><b>The center of the arena</b> is the game server itself. There is no broker: it accepts the connections and routes the messages.</span></div><div><span class="sym">rps/moves/bob</span><span><b>Topics</b> still name each message, but now the game server reads them, not a broker.</span></div><div><span class="sym">→ in</span><span><b>Dots flying in</b> are messages sent down a player&#x27;s own TCP connection.</span></div><div><span class="sym">← out</span><span><b>Green dots flying out</b> are the server writing the result into every open connection.</span></div><div><span class="sym">✓</span><span><b>Delivered by TCP</b> means TCP itself guaranteed it: arrives once, in order, resent if lost. No QoS needed.</span></div><div><span class="sym">conn</span><span><b>&quot;New TCP connection&quot;</b> is a client finishing the 3-way handshake (SYN, SYN-ACK, ACK).</span></div><div><span class="sym">✕</span><span><b>Blocked</b> is the game server checking the same rulebook the broker used: own name only.</span></div><div><span class="sym">ms</span><span><b>Milliseconds</b> are latency. On one PC, TCP is as fast as MQTT: the difference is the middleman.</span></div></div><div class="keys" data-t="udp" hidden><div><span class="sym">●</span><span><b>The center of the arena</b> is the game server. No broker, and no connections: just packets in and out.</span></div><div><span class="sym">rps/moves/bob</span><span><b>Topics</b> name each message; every message travels as one datagram.</span></div><div><span class="sym">→ in</span><span><b>Dots flying in</b> are single datagrams. Nobody confirms they arrived.</span></div><div><span class="sym">✕ lost</span><span><b>A dot that dies halfway</b> is a lost packet. The move never reaches the server and the player misses the round.</span></div><div><span class="sym">← out</span><span><b>Green dots flying out</b> are one result datagram per player. Some can be lost too.</span></div><div><span class="sym">key</span><span><b>Blocked &quot;wrong key&quot;</b> is a forged packet: anyone can fake an address, so every packet must carry its secret key.</span></div><div><span class="sym">30 s</span><span><b>&quot;No packets for 30 s&quot;</b> is how UDP notices someone left: silence. There is no connection to break.</span></div><div><span class="sym">ms</span><span><b>Milliseconds</b> are latency. UDP is the lightest of the three, which is why games and video calls use it.</span></div></div></div>
+      <div class="compare"><div class="label">MQTT vs TCP vs UDP</div><table><thead><tr><th></th><th data-t="mqtt">MQTT</th><th data-t="tcp">TCP</th><th data-t="udp">UDP</th></tr></thead><tbody><tr><th>Middleman</th><td data-t="mqtt">the broker passes every message on</td><td data-t="tcp">none: straight to the game server</td><td data-t="udp">none: straight to the game server</td></tr><tr><th>Connection</th><td data-t="mqtt">yes (MQTT runs over TCP)</td><td data-t="tcp">yes, opened with a 3-way handshake</td><td data-t="udp">no: every packet stands alone</td></tr><tr><th>Gets there?</th><td data-t="mqtt">yes, QoS 1: the broker confirms (✓)</td><td data-t="tcp">yes: TCP resends lost bytes itself</td><td data-t="udp">maybe: lost packets are just gone</td></tr><tr><th>In order?</th><td data-t="mqtt">yes</td><td data-t="tcp">yes</td><td data-t="udp">not guaranteed</td></tr><tr><th>Message edges</th><td data-t="mqtt">built in</td><td data-t="tcp">the game adds a newline per message</td><td data-t="udp">built in: one packet = one message</td></tr><tr><th>Who checks the rules</th><td data-t="mqtt">the broker&#x27;s ACL</td><td data-t="tcp">the game server (same rulebook)</td><td data-t="udp">the game server + a session key per packet</td></tr><tr><th>Player vanishes</th><td data-t="mqtt">broker sends the last will</td><td data-t="tcp">server sees the connection drop</td><td data-t="udp">server only notices the silence (30 s)</td></tr><tr><th>Used for</th><td data-t="mqtt">sensors, smart homes, chat</td><td data-t="tcp">web pages, email, file transfer</td><td data-t="udp">games, voice and video calls, DNS</td></tr></tbody></table><div class="hint">the highlighted column is how this game is connected right now. the host can switch it under Game settings</div></div>
+      <div class="lp">
+        <div class="panel-title"><span class="label">Why the bots picked<span class="tip" tabindex="0" data-tip="Each bot uses a different way to guess what the others will play: random, copying the last round, counting habits (frequency), learning what follows what (markov), or asking a local AI.">?</span></span><span class="label" id="why-round"></span></div>
+        <div class="how">Each bot uses a different strategy to guess what the others will play. Its reason travels as its own message (topic rps/why/name) and is only shown after the round ends, so nobody can peek.</div>
+        <div id="why-list"></div>
+      </div>
+      <div class="lp">
+        <div class="panel-title"><span class="label">Where the time went<span class="tip" tabindex="0" data-tip="Latency is the delay between sending something and it arriving. Here it's the time from the round being announced to each move reaching the game.">?</span></span><span class="label" id="time-round"></span></div>
+        <div class="how">How long after the round was announced each move reached the game, in milliseconds (1000 ms = 1 second). This delay is called latency. Bots answer in a few ms; people and the AI take much longer.</div>
+        <div id="time-list"></div>
+        <div class="hint" id="time-note"></div>
+      </div>
+      <div class="lp">
+        <div class="panel-title"><span class="label" id="feed-title">Broker messages</span></div>
+        <div class="terms" data-t="mqtt"><span class="term" tabindex="0" data-tip="The broker is the post office in the middle. Every player sends to it, and it passes each message on to whoever subscribed to that topic. Nobody talks to anyone else directly.">broker<span class="tip" aria-hidden="true">?</span></span><span class="term" tabindex="0" data-tip="A topic is the address on a message, like rps/moves/alice. Clients subscribe to topics to get the messages sent there.">topic<span class="tip" aria-hidden="true">?</span></span><span class="term" tabindex="0" data-tip="QoS (Quality of Service) is MQTT's delivery promise. 0 = send once and hope it arrives. 1 = at least once: the broker must answer with an acknowledgement (PUBACK), shown here as a check mark, or the sender sends it again. 2 = exactly once, with a 4-step handshake. This game uses 1 for everything.">QoS<span class="tip" aria-hidden="true">?</span></span><span class="term" tabindex="0" data-tip="How big the message is. A move is about 30 bytes, for example {&quot;round&quot;: 12, &quot;move&quot;: &quot;rock&quot;} (that's only an example, the page never shows a real move). MQTT keeps messages this small, which is why it's used for sensors, phones and games.">bytes<span class="tip" aria-hidden="true">?</span></span><span class="term" tabindex="0" data-tip="One message in, many out: the broker copies each published message to every client subscribed to its topic.">fan-out<span class="tip" aria-hidden="true">?</span></span><span class="term" tabindex="0" data-tip="When a client has nothing to send, it pings the broker so the broker knows it's still there. If the pings stop, the broker announces the client's 'last will' (a leave).">keepalive<span class="tip" aria-hidden="true">?</span></span></div><div class="terms" data-t="tcp" hidden><span class="term" tabindex="0" data-tip="TCP sets up a connection before any data moves, and keeps it open. Each bot and the scoreboard has exactly one, straight to the game server. No broker in between.">connection<span class="tip" aria-hidden="true">?</span></span><span class="term" tabindex="0" data-tip="Opening a TCP connection takes 3 packets: SYN (&#x27;can we talk?&#x27;), SYN-ACK (&#x27;yes&#x27;), ACK (&#x27;ok&#x27;). It happens inside the operating system before the game sees the connection.">handshake<span class="tip" aria-hidden="true">?</span></span><span class="term" tabindex="0" data-tip="TCP delivers a stream of bytes: everything arrives, exactly once, in the order it was sent. If a piece is lost, TCP resends it by itself, so the game never notices.">stream<span class="tip" aria-hidden="true">?</span></span><span class="term" tabindex="0" data-tip="A stream has no message edges, so the game ends every message with a newline. The receiver collects bytes until it sees one. That&#x27;s called framing.">framing<span class="tip" aria-hidden="true">?</span></span><span class="term" tabindex="0" data-tip="A quiet client sends a small ping so the server knows the connection is still alive. If a connection just breaks, the server sends that player&#x27;s leave for them.">keepalive<span class="tip" aria-hidden="true">?</span></span></div><div class="terms" data-t="udp" hidden><span class="term" tabindex="0" data-tip="UDP sends single packets called datagrams. Each one stands alone: no connection is set up first, and nothing ties one datagram to the next.">datagram<span class="tip" aria-hidden="true">?</span></span><span class="term" tabindex="0" data-tip="A datagram arrives once, or never. Nobody confirms it and nobody resends it. Order isn&#x27;t guaranteed either. That&#x27;s what makes UDP fast and simple.">no guarantee<span class="tip" aria-hidden="true">?</span></span><span class="term" tabindex="0" data-tip="Some packets never arrive (busy Wi-Fi, full buffers). The host&#x27;s slider drops a share of the game&#x27;s packets on purpose so you can watch what a lost move or result does.">packet loss<span class="tip" aria-hidden="true">?</span></span><span class="term" tabindex="0" data-tip="Anyone can write any return address on a UDP packet. So at login the server hands out a secret key, and every later packet must carry it. Packets without it are thrown away.">session key<span class="tip" aria-hidden="true">?</span></span><span class="term" tabindex="0" data-tip="With no connection, the only way to notice a player has gone is silence. A client that sends nothing for 30 s is forgotten, and its leave is sent for it.">timeout<span class="tip" aria-hidden="true">?</span></span></div>
+        <div class="how" id="how-feed">Everything the broker handled, newest first. Players never talk to each other: they publish to a topic, and the broker copies the message to everyone subscribed to it.</div>
+        <div class="feed" id="bfeed"></div>
+      </div>
+      <div class="lp">
+        <div class="panel-title"><span class="label"><span id="blocked-title">Blocked by the broker</span><span class="tip" tabindex="0" data-tip="The ACL (access control list) is the broker's rulebook: which login may publish or read which topics. Each player may only publish under their own name.">?</span></span></div>
+        <div class="how" id="how-blocked">The broker checks every message against its ACL, a rulebook of who may send where. Anything sent under someone else&#x27;s name is dropped before anyone sees it.</div>
+        <div id="blocked-list"></div>
+      </div>
+    </section>
+
+    <div id="metrics">
+      <div class="glass metric"><div class="label">Rounds</div><div class="v" id="m-rounds">0</div></div>
+      <div class="glass metric"><div class="label">Players</div><div class="v" id="m-players">0</div></div>
+      <div class="glass metric"><div class="label">Draws</div><div class="v" id="m-draws">0<small>%</small></div></div>
+      <div class="glass metric"><div class="label">Round time</div><div class="v" id="m-ms">--<small>ms</small></div></div>
+    </div>
+
+    <!-- rounds on the left, network events on the right -->
+    <div class="feeds">
+      <section class="glass">
+        <div class="panel-title"><span class="label">Rounds</span></div>
+        <div class="feed" id="log"></div>
+      </section>
+      <section class="glass">
+        <div class="panel-title"><span class="label">Network events</span></div>
+        <div class="feed" id="events"></div>
+      </section>
+    </div>
+</main>
+
+<script>
+// everything from the server goes in with textContent, so a weird player name can't inject html
+const ICON = { rock: '✊', paper: '✋', scissors: '✌️', lizard: '🦎', spock: '🖖' };
+// arena colors for each look
+const CRIMSON = {
+  colors: ['#e0464a', '#f2c14e', '#fdf9d8', '#ff8a65', '#7fb3d5', '#e8a33d', '#c9a0dc', '#8fdc7a'],
+  lime: [143, 220, 122], amber: [242, 193, 78], mag: [253, 249, 216], cyan: [224, 70, 74], red: [255, 107, 107],
+  ring: [160, 30, 35],
+  modes: {
+    idle:  [[132, 22, 23], [224, 70, 74], [120, 40, 40]],
+    round: [[224, 70, 74], [253, 249, 216], [160, 30, 35]],
+    win:   [[143, 220, 122], [253, 249, 216], [242, 193, 78]],
+    draw:  [[242, 193, 78], [224, 120, 80], [253, 249, 216]],
+    match: [[224, 70, 74], [242, 193, 78], [253, 249, 216]],
+  },
+};
+const PALETTES = {
+  neon: {
+    colors: ['#00e5ff', '#ff2bd6', '#b6ff3b', '#ffc53d', '#8b7bff', '#ff7a45', '#3dffb0', '#ff4d6d'],
+    lime: [182, 255, 59], amber: [255, 197, 61], mag: [255, 43, 214], cyan: [0, 229, 255], red: [255, 77, 109],
+    ring: [139, 92, 255],
+    modes: {   // three colors per mode, blended over time like scai's get_blended_color
+      idle:  [[59, 91, 255], [0, 229, 255], [122, 92, 255]],
+      round: [[139, 92, 255], [0, 229, 255], [255, 43, 214]],
+      win:   [[182, 255, 59], [0, 229, 255], [61, 255, 176]],
+      draw:  [[255, 197, 61], [255, 122, 69], [0, 229, 255]],
+      match: [[255, 43, 214], [255, 197, 61], [182, 255, 59]],
+    },
+  },
+  b: CRIMSON,
+};
+const PAL = PALETTES[document.documentElement.dataset.theme] || PALETTES.neon;
+const COLORS = PAL.colors;
+const R = 27, C = 2 * Math.PI * R;
+let token = sessionStorage.getItem('rps-token') || null;
+let openRound = null;     // round number the move buttons belong to: a new one clears my pick
+let myPick = null, failures = 0;
+
+const $ = id => document.getElementById(id);
+// look menu: save the pick for this browser and reload so the arena redraws in the new colors.
+// the join token is in sessionStorage, so the player keeps their spot through the reload
+let switchingLook = false;
+// every look: round + timer join the play bar, the play bar becomes the header's second row,
+// and game settings go to the bottom of the page under the rounds and network events
+{
+  const clock = el('div', 'hud');
+  // draws + round time join the round and timer; the rounds/players tiles go (the arena already shows both)
+  clock.append($('connbox'), $('lossbox'), $('m-draws').parentElement, $('m-ms').parentElement, $('roundbox'), $('timerbox'), document.querySelector('.live'));   // live at the far right
+  $('metrics').hidden = true;
+  $('status').textContent = '';   // no 'pick a name' hint
+  $('play').append(clock);
+  document.querySelector('header').append($('play'));
+  document.querySelector('main').append($('admin'), $('hostlogin'));
+}
+$('theme').value = document.documentElement.dataset.theme;
+// learn menu: shows the learn panels and the message dots, and asks the server for learn data
+const learnOn = () => document.documentElement.dataset.learn === 'on';
+function showLearn() {
+  $('learnbox').hidden = !learnOn();
+  for (const t of document.querySelectorAll('.tip')) t.hidden = !learnOn();
+}
+$('learnsel').value = learnOn() ? 'on' : 'off';
+$('learnsel').addEventListener('change', e => {
+  const v = e.target.value === 'on' ? 'on' : 'off';
+  document.documentElement.dataset.learn = v;
+  try { localStorage.setItem('rps-learn', v); } catch (err) {}
+  showLearn();
+  if (v === 'off') Orb.flow(null);   // forget the dots
+  lastKey = '';            // redraw everything on the next poll
+});
+showLearn();
+// title menu: pure css, so it switches right away without a reload
+$('titlesel').value = document.documentElement.dataset.title;
+$('titlesel').addEventListener('change', e => {
+  const ti = ['t13e', 't11b', 't7b', 't10d'].includes(e.target.value) ? e.target.value : 't13e';
+  document.documentElement.dataset.title = ti;
+  try { localStorage.setItem('rps-title', ti); } catch (err) {}
+});
+$('theme').addEventListener('change', e => {
+  const t = PALETTES[e.target.value] ? e.target.value : 'neon';
+  try { localStorage.setItem('rps-theme', t); } catch (err) {}
+  switchingLook = true;   // pagehide below then skips /leave
+  location.reload();
+});
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+function color(name) {
+  let h = 0;
+  for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return COLORS[h % COLORS.length];
+}
+function status(text, kind) {
+  const s = $('status');
+  s.textContent = text;
+  s.className = kind || '';
+}
+
+async function post(path, data) {
+  const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(out.error || 'request failed');
+  return out;
+}
+
+$('arc').style.strokeDasharray = C;
+
+function drawHeader(d) {
+  const r = d.round;
+  $('mode').textContent = (d.state.game || 'rps').toUpperCase();
+  $('roundno').textContent = r ? '#' + r.round : '--';
+  const frac = r && r.open ? r.left / r.seconds : 0;
+  $('arc').style.strokeDashoffset = C * (1 - frac);
+  $('arc').style.stroke = frac > 0.4 ? 'var(--cyan)' : 'var(--magenta)';
+  $('left').textContent = r && r.open ? r.left.toFixed(1) : '--';
+}
+
+// why a round ended the way it did, in words, from the moves and the rules table
+function explain(r, rules) {
+  const shown = [...new Set(Object.values(r.moves))];
+  if (shown.length < 1 || Object.keys(r.moves).length < 2) return 'only one player moved in time, so nobody scores';
+  if (r.winners.length) {
+    const top = [...new Set(r.winners.map(w => r.moves[w]))];
+    const beaten = shown.filter(m => top.some(t => (rules[t] || []).includes(m)));
+    return top.join(' / ') + ' beats ' + beaten.join(' and ');
+  }
+  if (shown.length === 1) return 'everyone played ' + shown[0];
+  return shown.join(', ') + ' all showed up: every move was beaten by another one';
+}
+
+// everyone who won the match this round (a tie can have several); older messages only have match_winner
+function champsOf(r) { return Array.isArray(r.match_winners) && r.match_winners.length ? r.match_winners : (r.match_winner ? [r.match_winner] : []); }
+
+function drawBanner(d) {
+  const last = d.state.last;
+  const reason = $('reason');
+  if (!last) {
+    reason.textContent = 'waiting for players...'; reason.className = '';
+  } else {
+    // just the winning hand for that round (or draw)
+    $('lastlabel').textContent = 'Round #' + last.round + ' winning hand';
+    const top = [...new Set(last.winners.map(w => last.moves[w]))];
+    reason.textContent = top.length ? top.map(m => (ICON[m] || '') + ' ' + m.toUpperCase()).join('  ') : 'DRAW';
+    reason.className = top.length ? 'win' : 'draw';
+  }
+  // last match winners (newest first): the newest one glows during the round it was won
+  const list = $('lastwins-list'); list.textContent = '';
+  const rm = (d.recent_matches || []).slice(0, 2);
+  rm.forEach((m, i) => {
+    const row = el('div', i ? 'older' : (last && m.round === last.round ? 'new' : ''));
+    row.append(el('span', 'who', '★ ' + m.names.join(' & ').toUpperCase()), el('span', 'at', m.at));
+    list.append(row);
+  });
+  if (!rm.length) list.append(el('div', 'none', 'none yet'));
+  const champs = last ? champsOf(last) : [];
+  $('champ').textContent = champs.length ? '★ ' + champs.join(' & ').toUpperCase() + (champs.length > 1 ? ' SHARE THE MATCH' : ' WINS THE MATCH') : '';
+}
+
+function drawMetrics(d) {
+  const m = d.metrics;
+  $('m-rounds').textContent = m.rounds;
+  $('m-players').textContent = Object.keys(d.state.players).length;
+  $('m-draws').firstChild.textContent = m.draw_pct;
+  $('m-ms').firstChild.textContent = m.median_ms ?? '--';
+  $('m-ms').previousElementSibling.textContent = d.state.pace === 'learn' ? 'Round time (Learn pace)' : 'Round time';
+  $('m-conn').textContent = (d.transport || 'mqtt').toUpperCase();
+  $('hostlogin').hidden = !d.host_login || !$('admin').hidden;   // server mode, not logged in yet
+  $('lossbox').hidden = d.transport !== 'udp';
+  $('m-loss').textContent = (d.loss || 0) + '%';
+  $('winat').textContent = 'first to ' + (d.state.win_at || 5) + ' wins the match · ★ = matches won';
+}
+
+// the players live on the canvas now; this hidden list keeps them readable for screen readers
+function drawRoster(d) {
+  const s = d.state, ul = $('roster');
+  ul.replaceChildren();
+  for (const name of Object.keys(s.players).sort()) {
+    const p = s.players[name], mv = s.last && s.last.moves[name];
+    ul.append(el('li', '', name + ' (' + (p.label || 'player') + '): ' + p.score + ' of ' + (s.win_at || 5) +
+      ' points, ' + p.matches + ' matches won, last pick ' + (mv || 'none')));
+  }
+}
+
+// plain words for the broker feed: who a client id is, and what a message on a topic means
+const ROLE = { 'rps-server': 'referee', 'rps-web': 'scoreboard', 'rps-viewer': 'viewer', server: 'referee', web: 'scoreboard', viewer: 'viewer' };
+const who = c => ROLE[c] || (String(c).startsWith('rps-') ? String(c).slice(4) : String(c));
+const DID = { moves: 'sent a move', why: 'sent its reason', join: 'asked to join', leave: 'said goodbye' };
+const TOPIC_DID = { 'rps/round': 'announced a new round', 'rps/results': "sent the round's result", 'rps/state': 'sent the updated scores',
+                    'rps/admin/settings': 'changed the game settings' };
+function sentence(e) {
+  const parts = e.topic.split('/'), w = who(e.client);
+  if (parts.length === 3 && parts[0] === 'rps' && DID[parts[1]])
+    return parts[2] === w ? w + ' ' + DID[parts[1]] : w + ' ' + DID[parts[1]] + ' for ' + parts[2];   // the scoreboard relays browser players
+  if (parts.length === 3 && parts[1] === 'bot') return w + ' changed ' + parts[2] + "'s style";
+  return w + ' ' + (TOPIC_DID[e.topic] || 'published');
+}
+
+// ---- learn mode panels. everything from the server goes in with textContent ----
+function drawLearn(L) {
+  const tr = lastTransport || 'mqtt';
+  document.querySelector('.mqtt-key .label').textContent = 'What this shows about ' + tr.toUpperCase();
+  for (const k of document.querySelectorAll('.mqtt-key .keys, .terms')) k.hidden = k.dataset.t !== tr;
+  for (const c of document.querySelectorAll('.compare [data-t]')) c.classList.toggle('now', c.dataset.t === tr);
+  $('feed-title').textContent = { mqtt: 'Broker messages', tcp: 'Game server: TCP connections', udp: 'Game server: UDP packets' }[tr];
+  $('blocked-title').textContent = tr === 'mqtt' ? 'Blocked by the broker' : 'Blocked by the game server';
+  $('how-feed').textContent = {
+    mqtt: 'Everything the broker handled, newest first. Players never talk to each other: they publish to a topic, and the broker copies the message to everyone subscribed to it.',
+    tcp: 'Everything the game server handled, newest first. No broker: each program has one open TCP connection to the server, and the server copies each message to every connection subscribed to its topic.',
+    udp: 'Every packet the game server handled, newest first. No broker and no connections: each message is one datagram, and nothing confirms it arrived. Red lines are packets that were lost on the way.' }[tr];
+  $('how-blocked').textContent = {
+    mqtt: "The broker checks every message against its ACL, a rulebook of who may send where. Anything sent under someone else's name is dropped before anyone sees it.",
+    tcp: "With no broker, the game server checks every message against the same rulebook (the broker's ACL file). Anything sent under someone else's name is dropped.",
+    udp: 'The game server checks the same rulebook, and also the session key on every packet, because anyone can fake the address on a UDP packet.' }[tr];
+  $('pace-note').textContent = '';
+  const pn = $('pace-note'), slow = (lastState && lastState.pace) === 'learn';
+  pn.append(el('b', '', slow ? 'Teaching pace is on' : 'Switching to teaching pace...'),
+            el('span', '', slow ? ': while anyone has Learn on, the game takes longer breaks and plays slower, so each message can be followed. it goes back to normal speed when Learn is off everywhere'
+                               : ' (the game slows down within a few seconds)'));
+  // why the bots picked (only ever for a finished round)
+  const why = $('why-list'); why.textContent = '';
+  const rs = L.reasons && Object.entries(L.reasons.why).sort();
+  $('why-round').textContent = L.reasons ? 'round #' + L.reasons.round : '';
+  if (rs && rs.length) for (const [name, text] of rs) {
+    const row = el('div'); row.append(el('b', '', name), el('span', '', text)); why.append(row);
+  } else why.append(el('div', 'hint', 'shown after each round ends, so nobody can peek at a bot\'s pick'));
+
+  // where the time went: each move's arrival after the round was announced, then the referee + result
+  const tl = $('time-list'); tl.textContent = '';
+  const tm = L.timing;
+  $('time-round').textContent = tm ? 'round #' + tm.round : '';
+  if (tm) {
+    const max = Math.max(1, tm.result_ms);
+    const row = (label, ms, cls) => {
+      const r = el('div', 'trow' + (cls ? ' ' + cls : '')), bar = el('div', 'bar'), fill = el('i');
+      fill.style.width = Math.max(0.5, 100 * ms / max) + '%';
+      bar.append(fill); r.append(el('span', '', label), bar, el('span', 'ms', ms + ' ms')); tl.append(r);
+    };
+    for (const m of tm.moves) row(m.name, m.ms);
+    if (tm.held_ms) row('held', tm.held_ms, 'held');
+    row('decide', tm.decide_ms, 'step');
+    row('total', tm.result_ms, 'total');
+    const slow = tm.moves.length ? tm.moves[tm.moves.length - 1] : null;
+    $('time-note').textContent = (tm.waited_for_clock
+      ? 'someone didn\'t move in time, so the round waited for the full ' + tm.seconds + ' s clock. '
+      : tm.held_ms ? 'the last move came in at ' + tm.last_move_ms + ' ms, but teaching pace holds each round open a moment ("held") so you can watch. '
+      : (slow ? 'the round ended as soon as the last move came in (' + slow.name + ', ' + slow.ms + ' ms). ' : '')) +
+      '"decide" = the referee scoring the round and the broker sending the result back to everyone';
+  } else { tl.append(el('div', 'hint', 'waiting for a round to finish...')); $('time-note').textContent = ''; }
+  if (tm && lastTransport === 'udp' && lastState && lastState.last && lastState.last.round === tm.round) {
+    const missing = Object.keys(lastState.players || {}).filter(n => !tm.moves.some(m => m.name === n));
+    if (missing.length) $('time-note').textContent += '  ·  no move from ' + missing.join(', ') + ': lost on the way (UDP) or too slow, so they missed the round';
+  }
+  if (L.live && L.live.moves.length) $('time-note').textContent += '  ·  round #' + L.live.round + ' so far: ' + L.live.moves.map(m => m.name + ' ' + m.ms + ' ms').join(', ');
+
+  // the broker's own log, in plain words: who sent what, whether the broker confirmed it, and who it was copied to
+  const bf = $('bfeed'); bf.textContent = '';
+  if (!L.log_ok) bf.append(el('div', 'hint', lastTransport === 'mqtt' ? 'no broker log yet. it appears once the game is started with PLAY.bat / play.py'
+                                                                     : 'waiting for the game server to report what it did...'));
+  for (const e of L.feed) {
+    const row = el('div', e.kind + (e.kind === 'lost' ? ' denied' : ''));
+    row.append(el('span', 't', e.at));
+    const says = el('span', 'says');
+    if (e.kind === 'in') {
+      says.append(el('span', '', sentence(e) + ' on '), el('code', '', e.topic));
+      const meta = el('span', 'meta2', e.size + ' bytes · ');
+      if (e.qos === null || e.qos === undefined) meta.append(lastTransport === 'udp'
+        ? el('span', '', 'one datagram, nobody confirms it')
+        : el('span', 'ok', 'delivered by TCP: once, in order ✓'));
+      else if (e.qos === 0) meta.append(el('span', '', 'QoS 0: no confirmation'));
+      else meta.append(el('span', e.acked ? 'ok' : '', e.acked ? 'QoS ' + e.qos + ': broker confirmed ✓' : 'QoS ' + e.qos + ': waiting for the broker to confirm'));
+      if (e.will) meta.append(el('span', '', ' · sent by the server as ' + who(e.client) + '\'s last will'));
+      meta.append(el('span', '', (e.to_names && e.to_names.length)
+        ? (lastTransport === 'udp' ? ' · sent to: ' : ' · copied to: ') + e.to_names.map(who).join(', ')   // udp: sent, maybe lost (see the LOST lines)
+        : ' · nobody subscribed to this topic'));
+      row.append(says, meta);
+    } else {
+      if (e.kind === 'denied') says.textContent = '✕ BLOCKED: ' + (e.spoof ? 'a packet claiming to be from ' : '') + who(e.client) + (e.topic ? ' tried to send on ' + e.topic : '') + '. ' + e.why;
+      else if (e.kind === 'lost') says.textContent = e.out ? '✕ LOST: the ' + e.topic + ' packet to ' + who(e.client) + ' never arrived (UDP dropped it, nobody resends)'
+                                                       : '✕ LOST: ' + who(e.client) + '\'s packet on ' + e.topic + ' never arrived (UDP dropped it, nobody resends)';
+      else if (e.kind === 'conn') says.textContent = 'new TCP connection from ' + e.client + ' (3-way handshake done)';
+      else if (e.kind === 'login') says.textContent = who(e.client) + ' logged in from ' + (e.addr || '?');
+      else if (e.kind === 'login_refused') says.textContent = '✕ login refused for "' + e.client + '" from ' + (e.addr || '?') + ': wrong name or password';
+      else if (e.kind === 'gone') says.textContent = who(e.client || '?') + ' left: ' + e.why + (e.clean ? '' : ', so the server sent its leave for it (last will)');
+      else if (e.kind === 'loss') says.textContent = 'the host set UDP packet loss to ' + e.pct + '%';
+      else if (e.kind === 'ping') {
+        const names = (e.clients || [e.client]).map(who);
+        says.textContent = names.join(', ') + (names.length > 1 ? ' are' : ' is') + ' still connected (keepalive ping)';
+      }
+      else if (e.kind === 'connect') says.textContent = who(e.client) + ' connected (login "' + (e.user || '?') + '", pings every ' + e.keep + ' s when quiet)';
+      else says.textContent = who(e.client) + ' disconnected';
+      row.append(says);
+    }
+    bf.append(row);
+  }
+
+  // forged messages the ACL stopped
+  const bl = $('blocked-list'); bl.textContent = '';
+  for (const e of L.blocked) {
+    const row = el('div', 'denied', e.at + '  ' + (e.spoof ? 'packet from ' : '') + who(e.client) + (e.topic ? ' tried to send on ' + e.topic : ''));
+    row.append(el('span', 'why', e.why)); bl.append(row);
+  }
+  if (!L.blocked.length) bl.append(el('div', 'hint', 'nothing blocked yet. run  python cheater.py  in this folder to watch the broker stop a forged move'));
+}
+
+function drawFeeds(d) {
+  const log = $('log');
+  log.replaceChildren();
+  for (const r of d.history) {
+    const row = el('div');
+    row.title = Object.entries(r.moves).map(([n, m]) => n + ': ' + m).join('\n');   // hover = every pick by name
+    row.append(el('span', 't', '#' + r.round));
+    row.append(el('span', r.winners.length ? 'rw' : 'rd', r.winners.length ? r.winners.join(', ') + ' won' : 'draw'));
+    row.append(el('span', 'mv', Object.keys(r.moves).sort().map(n => ICON[r.moves[n]] || '?').join(' ')));
+    log.append(row);
+  }
+  const ev = $('events');
+  ev.replaceChildren();
+  const words = { join: 'joined', leave: 'left (or dropped)', match: 'won the match' };
+  for (const e of d.events) {
+    const row = el('div');
+    row.append(el('span', 't', e.at));
+    row.append(el('span', e.kind, e.name + ' ' + words[e.kind] + (e.detail ? ' as ' + e.detail : '')));
+    ev.append(row);
+  }
+  if (!d.events.length) ev.append(el('div', '', 'no events yet'));
+}
+
+function drawPlay(d) {
+  const me = d.me;
+  if (token && !me) {          // the server forgot us (restart, or idle too long)
+    token = null; sessionStorage.removeItem('rps-token');
+    status('you were taken out of the game. join again to play', 'err');
+  }
+  $('joinbox').hidden = !!me;
+  $('movebox').hidden = !me;
+  $('leave').hidden = !me;
+  if (!me) return;
+
+  const box = $('moves');
+  if (box.dataset.game !== d.state.game) {      // build the buttons once per game mode
+    box.dataset.game = d.state.game;
+    box.replaceChildren();
+    for (const m of d.moves) {
+      const b = el('button');
+      b.dataset.move = m;
+      b.append(el('span', 'ic', ICON[m] || '?'), m);
+      b.onclick = () => pick(m);
+      box.append(b);
+    }
+  }
+  const roundNo = d.round ? d.round.round : null;
+  if (roundNo !== openRound) { myPick = null; openRound = roundNo; }
+  for (const b of box.children) {
+    b.disabled = !me.can_move;
+    b.classList.toggle('picked', b.dataset.move === myPick && me.moved);
+  }
+  // your last result: what you played, what everyone else played, and why you won or lost
+  const last = d.state.last, mm = $('matchup');
+  mm.replaceChildren();
+  if (last && last.moves[me.name]) {
+    const mine = last.moves[me.name];
+    const won = last.winners.includes(me.name);
+    const head = el('div');
+    head.append(el('span', 'label', 'round #' + last.round + '  '), 'you played ' + (ICON[mine] || '') + ' ' + mine);
+    const vs = el('div', '', 'vs ' + Object.entries(last.moves).filter(([n]) => n !== me.name)
+      .map(([n, m]) => n + ' ' + (ICON[m] || '') + ' ' + m).join(' · '));
+    vs.style.color = 'var(--dim)';
+    const verdict = el('div', '', (won ? 'you WON: ' : last.winners.length ? 'you lost: ' : 'draw: ') + explain(last, d.rules));
+    verdict.style.color = won ? 'var(--lime)' : last.winners.length ? 'var(--red)' : 'var(--amber)';
+    mm.append(head, vs, verdict);
+  }
+
+  if (me.waiting) status('you joined mid-round, you play from the next one');
+  else if (me.can_move) status('pick your move!', 'ok');
+  else if (me.moved) status('locked in: ' + myPick + '. waiting for the others...');
+  else if (last && roundNo === last.round && !last.moves[me.name]) status('you missed that round (no move in time)');
+  else status('next round starting...');
+}
+
+async function pick(move) {
+  myPick = move;
+  Orb.lock();      // show my card locked in right away: the bots answer fast, so the round may close before the next poll
+  try { await post('/move', { token, move }); }
+  catch (e) { status(e.message, 'err'); myPick = null; }
+}
+
+$('join').onclick = async () => {
+  const name = $('name').value.trim();
+  if (!name) { status('type a name first', 'err'); return; }
+  try {
+    token = (await post('/join', { name })).token;
+    sessionStorage.setItem('rps-token', token);
+    status('joined as ' + name + '. you play from the next round', 'ok');
+  } catch (e) { status(e.message, 'err'); }
+};
+$('name').addEventListener('keydown', e => { if (e.key === 'Enter') $('join').click(); });
+
+$('leave').onclick = async () => {
+  try { await post('/leave', { token }); } catch (e) {}
+  token = null; sessionStorage.removeItem('rps-token');
+  status('you left the game');
+};
+// closing the tab: say goodbye so the round doesn't wait for us (the server also drops idle players)
+window.addEventListener('pagehide', () => {
+  if (token && !switchingLook) fetch('/leave', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }) });
+});
+
+let lastKey = '';
+let lastState = null, lastTransport = 'mqtt';   // the newest game state (learn mode reads the pace from it)
+async function tick() {
+  try {
+    const q = [token ? 'token=' + encodeURIComponent(token) : '', learnOn() ? 'learn=1' : ''].filter(Boolean).join('&');
+    const res = await fetch('/state' + (q ? '?' + q : ''));
+    const d = await res.json();
+    failures = 0;
+    $('dot').classList.remove('off');
+    $('conn').textContent = 'LIVE';
+    // only round.left ticks every poll; skip the big dom rebuilds when nothing else changed (slow pcs)
+    const key = JSON.stringify({ ...d, round: d.round && { ...d.round, left: 0 } });
+    drawHeader(d);
+    if (key !== lastKey) { lastKey = key; drawBanner(d); drawMetrics(d); drawRoster(d); drawFeeds(d); drawPlay(d); drawVote(d); }
+    Orb.update(d);
+    lastState = d.state; lastTransport = d.transport || 'mqtt';
+    if (d.learn && learnOn()) { drawLearn(d.learn); Orb.flow(d.learn.flow); }
+  } catch (e) {
+    if (++failures > 2) { $('dot').classList.add('off'); $('conn').textContent = 'OFFLINE'; }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// arena core orb, modelled on the scai orb (3-color mode blends, breathing particle sphere,
+// wire core, eq ring with springs, smooth plasma beams, flash on result). every motion is game state:
+//   core           = the referee/server. inhales when picks arrive, flashes when it rules
+//   cards on orbit = players. card face = their pick (face down = not revealed yet)
+//   plate by card  = name, strategy (or human), points toward win_at, matches won (★), rounds won
+//   faint lines    = each player's link to the server. picks travel in along them
+//   ring           = round clock: violet fill = break before the next round, bright drain = time left to move
+//   lime beams     = round winners. losers dim and sink toward the core
+//   fly-in         = join, snapped line + debris = leave / crash dropped by the broker's last will
+//
+// per-round sequence, seconds after a result shows up (the server's break is 1.7 s; the end of the winner pop may run into the next round):
+//   0.00 lock      cards fold face down, picks fly in to the core, ring fires
+//   0.15 reveal    cards flip face up one by one around the orbit
+//   0.80 verdict   winners pop out (slowly, 0.9 s) + beams + lime halo, losers dim; draw = amber shudder
+//   1.05 score     pips fill, +1 floats up; match win = burst + banner
+//   1.60 settle    everything springs back (the next round can open before this ends)
+// ---------------------------------------------------------------------------
+const Orb = (() => {
+  const cv = $('orb'), g = cv.getContext('2d');
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const PAUSE_S = 1.7;                   // server break between rounds (config.PAUSE)
+  const MATCH_SLOW = 1.6;                // the round that wins a match plays 1.6x slower; the server holds config.MATCH_PAUSE (= 2 * MATCH_SLOW) after it
+  // teaching pace (someone has Learn on): the server's breaks are LEARN_PACE x longer, so every animation plays LEARN_SLOW x slower
+  const LEARN_SLOW = 2.5, LEARN_PACE = 3;
+  let paceSlow = 1;
+  const slowBy = () => (result && result.match_winner ? MATCH_SLOW : 1) * paceSlow;
+  const BEAT = { reveal: 0.15, flip: 0.24, verdict: 0.8, score: 1.05, settle: 1.6, done: 1.95 };
+  const MODES = PAL.modes;   // three colors per mode, from the chosen look
+  const ENERGY = { idle: 0.25, round: 0.5, win: 1, draw: 0.7, match: 1.3 };
+  const LIME = PAL.lime, AMBER = PAL.amber, MAG = PAL.mag, CYAN = PAL.cyan, RED = PAL.red;
+  // energy field: particles that flow over the sphere's surface along swirling bands (lat/long on the sphere)
+  const N = 520, GOLD = Math.PI * (3 - Math.sqrt(5));
+  const pts = Array.from({ length: N }, (_, i) => {
+    const y = 1 - (i / (N - 1)) * 2;
+    return { th: Math.acos(y), ph: (i * GOLD) % 6.28, seed: (i * 2.399) % 6.28, px: null, py: null, pd: 0 };
+  });
+  let flowT = 0;       // field time: runs faster when the game is hotter
+  const BARS = 120, barH = new Float32Array(BARS), barV = new Float32Array(BARS);
+
+  let W = 0, H = 0, R = 80, ox = 0, oy = 0, RX = 200, RY = 120, plateW = 156;
+  const plateH = 62;
+  let mode = 'idle', energy = 0.25, flash = 0, t = 0, last = performance.now(), raf = 0;
+  let lite = false, ema = 16, nframes = 0, acc = 0;   // lite = slow pc: dpr 1, no glow blur, 20 fps
+  function goLite() { if (lite) return; lite = true; document.documentElement.classList.add('lite'); resize(); }
+  if (/[?&]lite=1/.test(location.search)) { lite = true; document.documentElement.classList.add('lite'); }
+  let cur = MODES.idle.map(c => c.slice());
+  const sats = new Map();                // name -> player satellite
+  let parts = [], ripples = [], floats = [];
+  let result = null, resultAt = -99, seenResult = null, firstUpdate = true;
+  let open = null, openAt = -99, openSeenAt = -99, lockAt = -99, wasMoved = false;
+  let winAt = 5, meName = null, nPlayers = 0, banner = null;
+
+  // ---- small math helpers ----
+  const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+  const easeOut = x => 1 - Math.pow(1 - clamp(x), 3);
+  const easeIn = x => Math.pow(clamp(x), 3);
+  const backOut = x => { x = clamp(x); const c = 1.9; return 1 + (c + 1) * Math.pow(x - 1, 3) + c * Math.pow(x - 1, 2); };
+  const bump = (x, a, d) => (x > a && x < a + d) ? Math.sin(Math.PI * (x - a) / d) : 0;
+  const since = at => still ? 99 : t - at;   // reduced motion: every tween is already finished
+  const rgba = (c, a) => `rgba(${c[0] | 0}, ${c[1] | 0}, ${c[2] | 0}, ${clamp(a)})`;
+  const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+  // damped spring (semi-implicit euler): obj[key] chases target, velocity kept in obj[key + 'V']
+  function spring(o, key, target, k, c, dt) {
+    if (still) { o[key] = target; o[key + 'V'] = 0; return; }
+    const v = key + 'V';
+    o[v] = (o[v] || 0) + ((target - o[key]) * k - (o[v] || 0) * c) * dt;
+    o[key] += o[v] * dt;
+  }
+  function blended(k) {                   // weighted mix of the mode's 3 colors, drifting slowly
+    const w = [0, 2.094, 4.189].map(p => (Math.sin(t * 0.8 + p + k) + 1) / 2), s = w[0] + w[1] + w[2];
+    return [0, 1, 2].map(ch => (cur[0][ch] * w[0] + cur[1][ch] * w[1] + cur[2][ch] * w[2]) / s);
+  }
+
+  function resize() {
+    const dpr = lite ? 1 : Math.min(devicePixelRatio || 1, 2), box = cv.getBoundingClientRect();
+    W = box.width; H = box.height;
+    cv.width = W * dpr; cv.height = H * dpr;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    layout();
+    if (still) draw(0);
+  }
+  // orbit size: the side plates must fit inside the hero, so the orbit leaves room for them
+  function layout() {
+    plateW = W < 760 ? 118 : nPlayers > 6 ? 140 : 156;
+    R = Math.min(H * 0.16, W * 0.1);
+    ox = W * 0.5; oy = H * 0.53;
+    RX = Math.max(R * 1.9, Math.min(H * 0.75, W / 2 - 34 - plateW - 14));
+    RY = H * 0.29;
+  }
+  new ResizeObserver(resize).observe(cv);
+
+  // ---- game -> orb ----
+  function update(d) {
+    const players = d.state.players, res = d.state.last;
+    winAt = d.state.win_at || 5;
+    paceSlow = d.state.pace === 'learn' ? LEARN_SLOW : 1;
+    meName = d.me ? d.me.name : null;
+    const n = Object.keys(players).length;
+    if (n !== nPlayers) { nPlayers = n; layout(); }
+
+    for (const [name, p] of Object.entries(players)) {
+      let s = sats.get(name);
+      if (!s || s.leaving) {                               // join: fly in from outside the orbit
+        s = { name, rgb: hex(color(name)), ang: 0, rad: firstUpdate ? 1 : 2.6, alpha: firstUpdate ? 1 : 0,
+              dockAt: -99, docked: firstUpdate, trail: [], pick: null, oldPick: null, oldBack: false,
+              shown: p.score, from: p.score, order: 0, leaving: false };
+        if (!firstUpdate) s.angSet = false;
+        sats.set(name, s);
+      }
+      s.label = p.label || ''; s.score = p.score; s.matches = p.matches; s.wins = d.metrics.wins[name] || 0;
+      s.me = name === meName;
+    }
+    for (const [name, s] of sats) if (!(name in players) && !s.leaving) breakAway(s);
+
+    // a round the browser can see is open (only long enough to catch when a human is playing)
+    const r = d.round;
+    if (r && r.open && (!res || r.round > res.round)) {
+      if (!open || open.round !== r.round) openAt = t;
+      open = { round: r.round, left: r.left, seconds: r.seconds };
+      openSeenAt = t;
+    } else open = null;
+    const moved = !!(d.me && d.me.moved && open);
+    if (moved && !wasMoved && lockAt < openAt) lockAt = t;  // my own pick locked in (backup for a reload mid-round)
+    wasMoved = moved;
+
+    if (res && res.round !== seenResult) {                  // a round just finished: start the sequence
+      seenResult = res.round;
+      const roundWasOpen = openAt > resultAt;
+      for (const s of sats.values()) {
+        s.oldPick = s.pick;                                 // what the card showed before the lock beat
+        s.oldBack = roundWasOpen && !(s.me && lockAt > openAt);
+        if (s.me && roundWasOpen && lockAt > openAt) s.oldPick = myPick;
+        s.from = s.shown;
+        s.pick = res.moves[s.name] || null;
+        s.inRound = s.name in res.moves;
+      }
+      result = res;
+      resultAt = firstUpdate ? -99 : t;
+      banner = champsOf(res).length && !firstUpdate ? { names: champsOf(res) } : null;
+      if (!firstUpdate) for (const w of res.winners) { const s = sats.get(w); if (s) s.beamSeed = (w.length * 1.7) % 3; }
+      fired = { score: false, verdict: false };
+    }
+    firstUpdate = false;
+    if (still) draw(0);
+  }
+  let fired = { score: true, verdict: true };
+
+  // leave or crash: the card's link snaps and it flies off the orbit
+  function breakAway(s) {
+    const p = satPos(s);
+    s.leaving = true; s.leaveAt = t; s.bx = p.x; s.by = p.y;
+    const nx = p.x - ox, ny = p.y - oy, l = Math.hypot(nx, ny) || 1;
+    s.vx = nx / l * 90 - ny / l * 140; s.vy = ny / l * 90 + nx / l * 140;
+    for (let i = 0; i < 18; i++) {                         // debris from the snapped link
+      const a = i / 18 * 6.28, v = 60 + (i * 37 % 90);
+      parts.push({ x: p.x, y: p.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 0.9, max: 0.9, c: i % 2 ? RED : s.rgb, size: 2.2, drag: 2.5 });
+    }
+    floats.push({ x: p.x, y: p.y - 30, text: s.name + ' left', c: RED, at: t, dur: 1.6 });
+  }
+
+  // ---- learn mode: the real mqtt messages as dots. a move flies from the player's card in to the core (broker +
+  // game server); a round announcement or a result flies from the core out to every card. label = the real topic.
+  // only names and topics come from the server, never a move, so the dots give nothing away
+  let flowSeq = null, packets = [], lastPacketAt = -99;
+  function flow(list) {
+    if (!Array.isArray(list) || still) { flowSeq = null; packets = []; return; }   // off (or reduced motion): forget
+    const newest = list.length ? list[list.length - 1].seq : 0;
+    if (flowSeq === null) { flowSeq = newest; return; }      // first look: don't replay old messages
+    let k = 0;
+    for (const f of list) {
+      if (f.seq <= flowSeq) continue;
+      packets.push({ kind: f.kind, name: f.name, topic: f.topic, at: Math.max(t, lastPacketAt + (paceSlow > 1 ? 0.6 : 0.07)) });   // one after another, so a batch reads as separate messages
+      lastPacketAt = packets[packets.length - 1].at; k++;
+    }
+    flowSeq = Math.max(flowSeq, newest);
+    if (packets.length > 80) packets.splice(0, packets.length - 80);
+  }
+  function drawPackets() {
+    const FLY = paceSlow > 1 ? 2.2 : 0.6, HOLD = paceSlow > 1 ? 1.0 : 0.45;   // teaching pace: slow enough to read the labels
+    packets = packets.filter(p => t - p.at < FLY + HOLD || p.at > t);
+    for (const p of packets) {
+      const u = (t - p.at) / FLY; if (u < 0) continue;
+      const e = easeOut(Math.min(1, u)), fade = u > 1 ? 1 - (u - 1) * FLY / HOLD : 1;
+      const dot = (x, y, c) => {
+        const gl = g.createRadialGradient(x, y, 0, x, y, 11);
+        gl.addColorStop(0, rgba(c, 0.55 * fade)); gl.addColorStop(1, rgba(c, 0));
+        g.fillStyle = gl; g.beginPath(); g.arc(x, y, 11, 0, 6.28); g.fill();
+        g.fillStyle = rgba([255, 255, 255], 0.95 * fade); g.beginPath(); g.arc(x, y, 3, 0, 6.28); g.fill();
+      };
+      const label = (text, x, y, c, k = 1) => {
+        const a = fade * k;
+        g.font = '700 11px ui-monospace, Consolas, monospace'; g.textAlign = 'center';
+        g.fillStyle = 'rgba(0, 0, 0, ' + (0.6 * a) + ')'; const w = g.measureText(text).width + 10;
+        rr(x - w / 2, y - 11, w, 16, 5); g.fill();
+        g.fillStyle = rgba(c, a); g.fillText(text, x, y + 1);
+      };
+      if (p.kind === 'lost_in' || p.kind === 'lost_out') {    // udp: a packet that never arrives
+        const s = sats.get(p.name); if (!s || s.leaving) continue;
+        const a = satPos(s), inward = p.kind === 'lost_in';
+        const k = Math.min(e, 0.5) / 0.5;                   // flies half way...
+        const x0 = inward ? a.x : ox, y0 = inward ? a.y : oy, x1 = inward ? ox : a.x, y1 = inward ? oy : a.y;
+        const x = x0 + (x1 - x0) * 0.5 * k, y = y0 + (y1 - y0) * 0.5 * k;
+        const gone = clamp((e - 0.5) / 0.3);                // ...then fades out where it was lost
+        if (gone < 1) {
+          g.save(); g.globalAlpha = 1 - gone;
+          dot(x, y, RED);
+          g.restore();
+        }
+        if (e > 0.45) label('✕ LOST ' + p.topic, x, y - 16, RED);
+        continue;
+      }
+      if (p.kind === 'move') {                              // player -> broker
+        const s = sats.get(p.name); if (!s || s.leaving) continue;
+        const a = satPos(s);
+        const x = a.x + (ox - a.x) * e, y = a.y + (oy - a.y) * e;
+        dot(x, y, s.rgb);
+        if (u < 0.85) label(p.topic, x, y - 16, s.rgb, 1 - clamp((u - 0.55) / 0.3));   // fades before it reaches the core
+      } else {                                              // broker -> every player
+        const c = p.kind === 'result' ? LIME : CYAN;
+        for (const s of sats.values()) {
+          if (s.leaving) continue;
+          const b = satPos(s);
+          dot(ox + (b.x - ox) * e, oy + (b.y - oy) * e, c);
+        }
+        label(p.topic + (p.kind === 'result' ? '  → everyone' : '  → everyone: new round'), ox, oy - R * 1.42, c);   // above the core, clear of the ring text
+      }
+    }
+  }
+
+  // ---- positions ----
+  function satPos(s) {
+    const z = Math.sin(s.ang);                             // +1 = front (bottom of the tilted orbit)
+    return { x: ox + Math.cos(s.ang) * RX * s.rad, y: oy + Math.sin(s.ang) * RY * s.rad, z };
+  }
+  function outward(s) {                                    // unit vector from the core out through the card
+    const nx = Math.cos(s.ang) / RX, ny = Math.sin(s.ang) / RY, l = Math.hypot(nx, ny) || 1;
+    return [nx / l, ny / l];
+  }
+  // plate sits beside the card on the sides, above/below it at the top/bottom
+  function platePos(s, px, py, size) {
+    const c = Math.cos(s.ang), gap = size / 2 + 10;
+    let x, y;
+    if (Math.abs(c) > 0.55) { x = c > 0 ? px + gap : px - gap - plateW; y = py - plateH / 2; }
+    else { x = px - plateW / 2; y = Math.sin(s.ang) > 0 ? py + gap : py - gap - plateH; }
+    return [clamp(x, 8, W - plateW - 8), clamp(y, 8, H - plateH - 8)];
+  }
+
+  // ---- what each card shows right now ----
+  function cardFace(s) {
+    const rt = since(resultAt) / slowBy();
+    if (openAt > resultAt) {                               // a round is open: picks hidden until it resolves
+      if (s.me && lockAt > openAt) return { back: false, move: myPick, sx: backOut(since(lockAt) / 0.3), locked: true };
+      const ot = since(openAt);
+      if (ot < 0.14) return { back: false, move: s.pick, sx: 1 - easeIn(ot / 0.14) };
+      return { back: true, sx: easeOut((ot - 0.14) / 0.14), thinking: true };
+    }
+    const start = BEAT.reveal + s.order * Math.min(0.08, 0.5 / Math.max(1, nPlayers));
+    if (rt < 0.12) return { back: s.oldBack, move: s.oldPick, sx: 1 - easeIn(rt / 0.12) };
+    if (rt < start) return { back: true, sx: easeOut((rt - 0.12) / 0.12) };
+    const f = (rt - start) / BEAT.flip;
+    if (f < 0.5) return { back: true, sx: 1 - easeIn(f * 2) };
+    return { back: false, move: s.pick, sx: backOut((f - 0.5) * 2), fresh: f < 1.6 };
+  }
+
+  // ---- drawing ----
+  // field particles, drawn in batches: depth is rounded to 4 steps and every step is ONE path + ONE stroke + ONE fill
+  // (was a stroke and a rect per particle, ~1000 canvas calls a frame, which is what a pc without a gpu chokes on).
+  // each particle = a short trail behind it + a dot. items are [pt, x, y, depth]
+  function drawStreaks(items, c) {
+    for (let b = 0; b < 4; b++) {
+      const d = (b + 0.5) / 4, a = 0.15 + d * 0.8, sz = 0.8 + d * 1.6;
+      let any = false;
+      g.beginPath();
+      for (const [pt, x, y, depth] of items) {
+        if (Math.min(3, Math.floor(depth * 4)) !== b) continue;
+        if (pt.px !== null && Math.hypot(x - pt.px, y - pt.py) < R * 0.3) { g.moveTo(pt.px, pt.py); g.lineTo(x, y); any = true; }   // skip the jump when it wraps around
+      }
+      if (any) { g.strokeStyle = rgba(c, a * 0.55); g.lineWidth = 0.6 + d * 1.4; g.stroke(); }
+      g.beginPath();
+      for (const [, x, y, depth] of items) if (Math.min(3, Math.floor(depth * 4)) === b) g.rect(x - sz / 2, y - sz / 2, sz, sz);
+      g.fillStyle = rgba(c, a); g.fill();
+    }
+    for (const [pt, x, y] of items) {           // trail end lags behind the particle, so faster flow = longer streaks
+      pt.px = pt.px === null ? x : pt.px + (x - pt.px) * 0.35;
+      pt.py = pt.py === null ? y : pt.py + (y - pt.py) * 0.35;
+    }
+  }
+
+  // cube inside the sphere: corners at 0.85 of the sphere radius, so it's slightly smaller than the orb
+  const CUBE_V = [[-1, -1, -1], [1, -1, -1], [1, 1, -1], [-1, 1, -1], [-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]].map(v => v.map(c => c * 0.49));
+  const CUBE_F = [[0, 1, 2, 3], [4, 5, 6, 7], [0, 1, 5, 4], [2, 3, 7, 6], [1, 2, 6, 5], [0, 3, 7, 4]];
+  const CUBE_E = [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]];
+  // cube = the referee's mechanism: sits flat and level, facing you, and doesn't drift.
+  // when a match is won it makes one full spin (a turn around + a tip forward and back) so you see
+  // it's a cube, then settles square again. eased in and out, no free spinning
+  let cubeRound = null, cubeSpinAt = -99;
+  const SPIN_S = 1.8;
+  let sphereRot = 0;   // slow turn of the whole field; the particles' own flow carries most of the motion
+  function drawCube(col, col2, breath, flare) {
+    const u = clamp((t - cubeSpinAt) / SPIN_S), e = u * u * (3 - 2 * u);     // smoothstep 0 -> 1
+    const yaw = e * Math.PI * 2, pitch = Math.sin(u * Math.PI) * 0.55;       // full turn, tip up and back down
+    const ca = Math.cos(yaw), sa = Math.sin(yaw), cb = Math.cos(pitch), sb = Math.sin(pitch);
+    const s = R * breath * (1 + flare * 0.08);
+    const P = CUBE_V.map(([x, y, z]) => {                      // spin (yaw then pitch), level camera, perspective
+      const x1 = x * ca + z * sa, z1 = -x * sa + z * ca;
+      const y1 = y * cb - z1 * sb, z2 = y * sb + z1 * cb;
+      const q = project(x1, y1, z2, 0, 0);
+      return { x: ox + q.x * s, y: oy + q.y * s, z: q.z };
+    });
+    const edge = flare > 0 ? [255, 255, 255].map((w, i) => col[i] + (w - col[i]) * flare * 0.6) : col;
+    // faces, back to front: translucent glass, brighter when facing us
+    const faces = CUBE_F.map(f => ({ f, z: f.reduce((a, i) => a + P[i].z, 0) / 4 })).sort((a, b) => b.z - a.z);
+    for (const { f, z } of faces) {
+      g.beginPath(); g.moveTo(P[f[0]].x, P[f[0]].y);
+      for (let i = 1; i < 4; i++) g.lineTo(P[f[i]].x, P[f[i]].y);
+      g.closePath();
+      g.fillStyle = rgba(z < 0 ? col : col2, 0.05 + clamp(-z * 1.4) * 0.13 + flare * 0.15); g.fill();
+    }
+    // edges with a glow; the back edges fainter
+    g.lineCap = 'round';
+    g.shadowColor = rgba(edge, 0.9); g.shadowBlur = lite ? 0 : 10 + energy * 8 + flare * 20;
+    for (const [a, b] of CUBE_E) {
+      const back = (P[a].z + P[b].z) / 2 > 0;
+      g.strokeStyle = rgba(edge, back ? 0.28 : 0.85); g.lineWidth = back ? 1 : 1.8 + flare * 1.5;
+      g.beginPath(); g.moveTo(P[a].x, P[a].y); g.lineTo(P[b].x, P[b].y); g.stroke();
+    }
+    g.shadowBlur = 0;
+    // small hot core in the middle of the cube
+    const hc = g.createRadialGradient(ox, oy, 0, ox, oy, R * 0.32);
+    hc.addColorStop(0, rgba(edge, 0.45 + energy * 0.2)); hc.addColorStop(1, rgba(edge, 0));
+    g.fillStyle = hc; g.beginPath(); g.arc(ox, oy, R * 0.32, 0, 6.28); g.fill();
+  }
+
+  function project(x, y, z, rot, tilt) {
+    const cy = Math.cos(rot), sy = Math.sin(rot), ct = Math.cos(tilt), st = Math.sin(tilt);
+    const x1 = x * cy + z * sy, z1 = -x * sy + z * cy;
+    const y1 = y * ct - z1 * st, z2 = y * st + z1 * ct;
+    const p = 1 / (1 + z2 * 0.28);
+    return { x: x1 * p, y: y1 * p, z: z2 };
+  }
+  function bez(p0, p1, p2, p3, u) {
+    const v = 1 - u;
+    return [v * v * v * p0[0] + 3 * v * v * u * p1[0] + 3 * v * u * u * p2[0] + u * u * u * p3[0],
+            v * v * v * p0[1] + 3 * v * v * u * p1[1] + 3 * v * u * u * p2[1] + u * u * u * p3[1]];
+  }
+  function rr(x, y, w, h, r) { g.beginPath(); g.roundRect ? g.roundRect(x, y, w, h, r) : g.rect(x, y, w, h); }
+  function fit(text, max) {                                // shorten a name to fit the plate
+    if (g.measureText(text).width <= max) return text;
+    while (text.length > 1 && g.measureText(text + '…').width > max) text = text.slice(0, -1);
+    return text + '…';
+  }
+
+  // the round clock ring around the core
+  function drawRing(col, rt, dt) {
+    let lit = 0, litCol = PAL.ring, litA = 0.55, label = '';
+    if (open) {                                            // time left to move: drains, pink near the end
+      const left = Math.max(0, open.left - since(openSeenAt));
+      const frac = clamp(left / open.seconds);
+      lit = frac * BARS; litCol = frac > 0.35 ? CYAN : MAG; litA = 0.95;
+      label = 'ROUND #' + open.round + ' · ' + left.toFixed(1) + 's';
+    } else if (nPlayers >= 2 && result) {                  // break between rounds: fills up toward the next one
+      lit = clamp((rt - 0.4) / ((result && result.match_winner ? 2 : PAUSE_S) * (paceSlow > 1 ? LEARN_PACE / LEARN_SLOW : 1) - 0.4)) * BARS;
+      label = rt > BEAT.done ? 'NEXT ROUND' : 'ROUND #' + result.round;
+    } else label = 'WAITING FOR PLAYERS';
+    // the ring only "fires" (magenta burst) when a match is won, not on every turn
+    const fire = open || !(result && result.match_winner) ? 0 : Math.pow(clamp(1 - rt / 0.9), 2);
+    const r0 = R * 1.34;
+    g.lineCap = 'round';
+    for (let i = 0; i < BARS; i++) {
+      const on = i < lit;
+      const wave = 0.55 + 0.45 * Math.sin(t * 4 - i * 0.26);
+      const target = on ? 5 + energy * 8 * wave : 2 + fire * 12 * wave;
+      if (still) barH[i] = target;                         // eq bar spring (same math as spring())
+      else { barV[i] += ((target - barH[i]) * 160 - barV[i] * 14) * dt; barH[i] += barV[i] * dt; }
+      const a = -Math.PI / 2 + (i / BARS) * 6.28, h = Math.max(1.5, barH[i]);
+      g.strokeStyle = fire > 0.02 && !on ? rgba(MAG, 0.25 + fire * 0.7) : on ? rgba(litCol, litA) : rgba(col, 0.14);
+      g.lineWidth = 2.6;
+      g.beginPath(); g.moveTo(ox + Math.cos(a) * r0, oy + Math.sin(a) * r0);
+      g.lineTo(ox + Math.cos(a) * (r0 + h), oy + Math.sin(a) * (r0 + h)); g.stroke();
+    }
+    g.lineCap = 'butt';
+    g.font = '600 11px ui-monospace, Consolas, monospace'; g.textAlign = 'center';
+    g.fillStyle = open ? rgba(litCol, 0.95) : 'rgba(125, 138, 166, 0.9)';
+    g.fillText(label, ox, oy + r0 + 34);
+  }
+
+  // per-card emphasis from the verdict beat: winners pop out, losers sink and dim
+  function verdictFx(s, rt) {
+    // the winner's pop is slow now, so it may finish while the next round is already open (the break no longer waits for it)
+    if (!result || !s.inRound || (openAt > resultAt && rt > BEAT.done + 0.1)) return { push: 0, dim: 1, won: false, shake: 0 };
+    const won = result.winners.includes(s.name), drawn = !result.winners.length;
+    const e = backOut((rt - BEAT.verdict) / 1.2) * (rt > BEAT.verdict ? 1 : 0);   // winner pop / loser sink: was 0.4 s, slower so it reads
+    const relax = easeOut((rt - BEAT.settle) / 0.4);
+    // a normal turn stays calm (no shake on a draw, small push for a winner); the big moment is the match win
+    if (drawn) return { push: 0, dim: 1, won: false, shake: 0, drawn: e > 0 };
+    if (won) return { push: (result.match_winner ? 22 : 8) * e * (1 - relax * 0.8), dim: 1, won: e > 0, shake: 0 };
+    return { push: -12 * e * (1 - relax * 0.6), dim: 1 - 0.55 * clamp(e) * (1 - relax * 0.45), won: false, shake: 0 };
+  }
+
+  function drawSat(s, rt, view) {
+    const { x, y, size, fx, face } = view;
+    g.globalAlpha = s.alpha * fx.dim;
+    // glow under the card: always the player's own color (no green flash every turn)
+    const gl = g.createRadialGradient(x, y, 0, x, y, size * 1.3);
+    gl.addColorStop(0, rgba(s.rgb, 0.35)); gl.addColorStop(1, rgba(s.rgb, 0));
+    g.fillStyle = gl; g.beginPath(); g.arc(x, y, size * 1.3, 0, 6.28); g.fill();
+    // turn winner: a thin steady outline until the next turn. only a match win blooms
+    if (fx.won && !face.thinking) {                        // not on a card that already flipped face-down for the next round
+      const big = !!(result && result.match_winner);
+      const b = big ? clamp((rt - BEAT.verdict) / 0.5) : 0;
+      g.strokeStyle = rgba(LIME, big ? 1 - b * 0.55 : 0.6); g.lineWidth = big ? 2.5 - b : 1.5;
+      rr(x - size / 2 - 5 - b * 8, y - size / 2 - 5 - b * 8, size + 10 + b * 16, size + 10 + b * 16, 12 + b * 6); g.stroke();
+    }
+    // open round: a turning dashed ring = waiting for this player's pick
+    if (face.thinking) {
+      g.strokeStyle = rgba(s.rgb, 0.6); g.lineWidth = 1.5; g.setLineDash([4, 5]); g.lineDashOffset = -t * 20;
+      g.beginPath(); g.arc(x, y, size * 0.82, 0, 6.28); g.stroke(); g.setLineDash([]);
+    }
+    // the card itself: squashed on x while it flips, a little overshoot pop when it lands face up
+    const sq = Math.max(0.02, Math.min(1, face.sx)), pop = Math.max(1, face.sx);
+    const w = size * sq * pop, h = size * pop;
+    g.save(); g.translate(x, y);
+    rr(-w / 2, -h / 2, w, h, 10);
+    if (face.back) {                                       // face down: pick not revealed yet
+      const bg = g.createLinearGradient(0, -h / 2, 0, h / 2);
+      bg.addColorStop(0, rgba(s.rgb, 0.55)); bg.addColorStop(1, rgba(s.rgb, 0.2));
+      g.fillStyle = bg; g.fill();
+      g.strokeStyle = rgba(s.rgb, 0.9); g.lineWidth = 1.5; g.stroke();
+      g.scale(sq, 1);
+      g.fillStyle = 'rgba(255, 255, 255, 0.85)'; g.font = '800 20px ui-monospace, Consolas, monospace';
+      g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('?', 0, 1);
+    } else {                                               // face up: the pick (or a dash for no move)
+      g.fillStyle = 'rgba(8, 12, 22, 0.92)'; g.fill();
+      g.strokeStyle = face.locked ? rgba(MAG, 0.7 + 0.3 * Math.sin(t * 5)) : fx.won ? rgba(LIME, 0.95) : rgba(s.rgb, 0.85);   // a draw keeps each player's own color
+      g.lineWidth = face.locked || fx.won ? 2.5 : 1.8; g.stroke();
+      g.scale(sq * pop, pop);
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      if (face.move) { g.font = Math.round(size * 0.56) + 'px "Segoe UI Emoji", system-ui'; g.fillStyle = '#fff'; g.fillText(ICON[face.move] || '?', 0, 2); }
+      else { g.font = '700 16px ui-monospace, Consolas, monospace'; g.fillStyle = 'rgba(125, 138, 166, 0.9)'; g.fillText('–', 0, 0); }
+    }
+    g.restore();
+    g.textBaseline = 'alphabetic';
+    if (face.locked) {                                     // my pick reached the server
+      g.font = '800 9px ui-monospace, Consolas, monospace'; g.fillStyle = rgba(MAG, 1); g.textAlign = 'center';
+      g.fillText('LOCKED IN', x, y - size / 2 - 7);
+    }
+    g.globalAlpha = 1;
+  }
+
+  // name, strategy, points toward the match, matches won, rounds won
+  function drawPlate(s, px, py, view, rt) {
+    // plate fades in only once a joining card has docked on the orbit
+    const { fx } = view, a = s.alpha * (s.leaving ? s.alpha * s.alpha : s.docked ? clamp(since(s.dockAt) / 0.35) : 0) * (0.55 + 0.45 * fx.dim);
+    if (a <= 0.01) return;
+    g.globalAlpha = a;
+    const champ = banner && banner.names.includes(s.name) && rt > BEAT.score && rt < BEAT.done;
+    rr(px, py, plateW, plateH, 9);
+    g.fillStyle = 'rgba(9, 13, 24, 0.8)'; g.fill();
+    g.strokeStyle = champ ? rgba(AMBER, 0.95) : fx.won ? rgba(LIME, 0.75) : s.me ? rgba(MAG, 0.75) : rgba(CYAN, 0.18);
+    g.lineWidth = fx.won || champ || s.me ? 1.6 : 1; g.stroke();
+    g.fillStyle = rgba(s.rgb, 0.95); rr(px, py + 8, 3, plateH - 16, 2); g.fill();   // player color tab
+    // strategy chip (human = a browser player)
+    const human = s.label === 'human', chip = (s.label || 'player').toUpperCase();
+    g.font = '700 9px ui-monospace, Consolas, monospace';
+    const cw = g.measureText(chip).width + 10;
+    g.strokeStyle = human ? rgba(MAG, 0.6) : rgba(CYAN, 0.35); g.lineWidth = 1;
+    rr(px + plateW - cw - 8, py + 8, cw, 15, 4); g.stroke();
+    g.fillStyle = human ? rgba(MAG, 1) : rgba(CYAN, 0.95); g.textAlign = 'center';
+    g.fillText(chip, px + plateW - cw / 2 - 8, py + 19);
+    // name
+    g.font = '700 13px "Segoe UI", system-ui, sans-serif'; g.textAlign = 'left';
+    g.fillStyle = fx.won ? rgba(LIME, 1) : '#e6f1ff';
+    g.fillText(fit(s.name, plateW - cw - 26), px + 12, py + 20);
+    // points toward win_at: one pip each, the newest lights up with a pop
+    const gap = 4, pw = (plateW - 24 - gap * (winAt - 1)) / winAt;
+    for (let i = 0; i < winAt; i++) {
+      const fill = clamp(s.shown - i), x = px + 12 + i * (pw + gap), y = py + 31;
+      g.fillStyle = 'rgba(255, 255, 255, 0.08)'; rr(x, y, pw, 7, 3); g.fill();
+      if (fill > 0) {
+        g.fillStyle = champ ? rgba(AMBER, 1) : rgba(CYAN, 0.95);
+        rr(x, y, pw * fill, 7, 3); g.fill();
+        if (i === Math.ceil(s.shown) - 1 && s.popAt && since(s.popAt) < 0.5) {
+          g.strokeStyle = rgba(LIME, 1 - since(s.popAt) * 2); g.lineWidth = 2;
+          rr(x - 3, y - 3, pw + 6, 13, 5); g.stroke();
+        }
+      }
+    }
+    // matches won (★) and rounds won
+    g.font = '11px ui-monospace, Consolas, monospace'; g.fillStyle = 'rgba(125, 138, 166, 1)';
+    g.fillText(Math.round(Math.min(winAt, s.shown)) + '/' + winAt + ' pts', px + 12, py + 53);
+    g.textAlign = 'right';
+    g.fillStyle = s.matches ? rgba(AMBER, 0.95) : 'rgba(125, 138, 166, 1)';
+    g.fillText('★' + s.matches + '  ' + s.wins + ' won', px + plateW - 10, py + 53);
+    if (s.me) {                                            // the browser that is looking at this page
+      g.font = '800 9px ui-monospace, Consolas, monospace'; const yw = 28;
+      g.fillStyle = rgba(MAG, 1); rr(px + 10, py - 8, yw, 13, 4); g.fill();
+      g.fillStyle = '#000'; g.textAlign = 'center'; g.fillText('YOU', px + 10 + yw / 2, py + 2);
+    }
+    g.globalAlpha = 1;
+  }
+
+  function draw(dt) {
+    const rt = since(resultAt) / slowBy();
+    const kind = !result ? 'round' : result.match_winner ? 'match' : result.winners.length ? 'win' : 'draw';
+
+    // ---- mode + energy follow the round sequence ----
+    // the core only changes color for a match win; ordinary turns keep the round colors
+    let want = nPlayers < 2 ? 'idle' : 'round';
+    if (kind === 'match' && openAt <= resultAt && rt > BEAT.verdict - 0.05 && rt < BEAT.done + 1.2) want = 'match';
+    if (want !== mode) mode = want;
+    const k = still ? 1 : Math.min(1, dt * 3);
+    for (let i = 0; i < 3; i++) for (let c = 0; c < 3; c++) cur[i][c] += (MODES[mode][i][c] - cur[i][c]) * k;
+    const urgency = open ? 1 - clamp((open.left - since(openSeenAt)) / open.seconds) : 0;
+    energy += ((ENERGY[mode] + urgency * 0.5) - energy) * (still ? 1 : Math.min(1, dt * 4));
+    flash = Math.max(0, flash - dt * 2.2);
+    if (result && !fired.verdict && rt >= BEAT.verdict) {   // flash + ripples only when the match is won
+      fired.verdict = true;
+      if (kind === 'match') {
+        flash = 1;
+        ripples.push({ at: t, c: MAG }, { at: t + 0.18, c: AMBER });
+      }
+    }
+
+    g.clearRect(0, 0, W, H);
+    const col = blended(0), col2 = blended(2.1);
+    // core breath: inhales as the picks arrive, exhales hard at the verdict
+    const inhale = bump(rt, 0, 0.6) * 0.1, exhale = bump(rt, BEAT.verdict, 0.5) * (kind === 'match' ? 0.22 : 0.04);
+    const breath = 1 + Math.sin(t * 1.5) * 0.03 - inhale + exhale;
+    // sphere spin: steady base, faster as the round heats up, a swirl while picks lock in
+    sphereRot += dt * (0.45 + energy * 0.6 + bump(rt, 0, 0.8) * 1.8);
+    const rot = sphereRot, tilt = 0.35 + Math.sin(t * 0.3) * 0.08;
+
+    // orbit path (same formula the cards use), dashed toward the back for depth
+    g.lineWidth = 1;
+    for (let half = 0; half < 2; half++) {
+      g.strokeStyle = rgba(col, half ? 0.26 : 0.12); g.setLineDash(half ? [] : [3, 6]);
+      g.beginPath();
+      for (let i = 0; i <= 60; i++) {
+        const a = Math.PI * (half + i / 60);
+        const x = ox + Math.cos(a) * RX, y = oy + Math.sin(a) * RY;
+        i ? g.lineTo(x, y) : g.moveTo(x, y);
+      }
+      g.stroke();
+    }
+    g.setLineDash([]);
+
+    // ---- move the cards: each one springs to its slot, joins fly in, leavers break away ----
+    const staying = [...sats.values()].filter(s => !s.leaving).sort((a, b) => a.name.localeCompare(b.name));
+    staying.forEach((s, i) => {                            // evenly spaced, half a step off the top/bottom
+      const slot = Math.PI / 2 + (i + 0.5) * 6.28 / staying.length;
+      s.order = i;
+      if (!s.angSet) { s.ang = slot; s.angSet = true; }
+      let diff = (slot - s.ang) % 6.28;
+      if (diff > 3.14) diff -= 6.28; else if (diff < -3.14) diff += 6.28;
+      s.slotT = s.ang + diff;
+    });
+    const views = [];
+    for (const s of [...sats.values()]) {
+      if (s.leaving) {                                     // flung off the orbit, fading out
+        const lt = since(s.leaveAt);
+        s.vx *= 1 + dt * 1.5; s.vy *= 1 + dt * 1.5;
+        s.bx += s.vx * dt; s.by += s.vy * dt;
+        s.alpha = clamp(1 - lt / 0.9);
+        if (lt > 0.95 || still) { sats.delete(s.name); continue; }
+      } else {
+        spring(s, 'ang', s.slotT, 40, 11, dt);
+        spring(s, 'rad', 1, 55, 8, dt);                    // underdamped: a join overshoots then docks
+        s.alpha += (1 - s.alpha) * (still ? 1 : Math.min(1, dt * 4));
+        if (!s.docked && s.rad < 1.04) { s.docked = true; s.dockAt = t; const p = satPos(s); ripples.push({ at: t, c: s.rgb, x: p.x, y: p.y, small: true }); }
+      }
+      // pips chase the score: old score until the score beat, then the round's score, then the reset after a match
+      let target = s.score;
+      if (result && rt < BEAT.score && s.from !== undefined) target = s.from;
+      else if (result && rt < BEAT.done && result.scores && s.name in result.scores) target = result.scores[s.name];
+      if (Math.round(target) > Math.round(s.shown) && rt >= BEAT.score && !s.leaving) s.popAt = t;
+      s.shown += (target - s.shown) * (still ? 1 : Math.min(1, dt * 7));
+
+      const fx = verdictFx(s, rt), p = s.leaving ? { x: s.bx, y: s.by, z: 0 } : satPos(s);
+      const kf = still ? 1 : Math.min(1, dt * 14);           // ease the push/dim so a card doesn't jump when the next round opens
+      if (s.fxPush === undefined) { s.fxPush = fx.push; s.fxDim = fx.dim; }
+      s.fxPush += (fx.push - s.fxPush) * kf; s.fxDim += (fx.dim - s.fxDim) * kf;
+      fx.push = s.fxPush; fx.dim = s.fxDim;
+      const [nx, ny] = outward(s);
+      const depth = 0.88 + 0.12 * (p.z + 1) / 2;           // cards at the back of the orbit are smaller
+      const champ = banner && banner.names.includes(s.name) ? bump(rt, BEAT.score, 1.2) * 0.35 : 0;
+      const size = 50 * depth * (1 + champ) * (nPlayers > 6 ? 0.9 : 1);
+      views.push({ s, x: p.x + nx * fx.push + fx.shake, y: p.y + ny * fx.push, z: p.z, size, fx, face: cardFace(s) });
+      // trail while flying in
+      if (!s.docked) { s.trail.push([p.x, p.y]); if (s.trail.length > 14) s.trail.shift(); } else if (s.trail.length) s.trail.shift();
+    }
+
+    // links: faint line from the core to each card (its connection to the server)
+    for (const v of views) {
+      const s = v.s, ang = Math.atan2(v.y - oy, v.x - ox), r1 = R * 1.34 + 18;
+      const sx = ox + Math.cos(ang) * r1, sy = oy + Math.sin(ang) * r1;
+      if (s.leaving) {                                     // snapped: the stub retracts into the core, red
+        const lt = since(s.leaveAt), f = 1 - easeOut(lt / 0.5);
+        g.strokeStyle = rgba(RED, 0.6 * f); g.lineWidth = 1.5;
+        g.beginPath(); g.moveTo(sx, sy); g.lineTo(sx + (v.x - sx) * f * 0.5, sy + (v.y - sy) * f * 0.5); g.stroke();
+        continue;
+      }
+      g.strokeStyle = rgba(s.rgb, 0.16 * s.alpha * v.fx.dim); g.lineWidth = 1;
+      g.beginPath(); g.moveTo(sx, sy); g.lineTo(v.x, v.y); g.stroke();
+      // lock beat: this player's pick travels in along the link to the referee.
+      // not in learn mode: there each move already flew in as its own message dot when it was sent
+      if (s.inRound && rt < 0.45 && openAt <= resultAt && !learnOn()) {
+        const u = easeIn(rt / 0.4);
+        for (let j = 0; j < 5; j++) {
+          const uj = clamp(u - j * 0.05), px = v.x + (sx - v.x) * uj, py = v.y + (sy - v.y) * uj;
+          g.fillStyle = rgba(s.rgb, (1 - j / 5) * (1 - clamp((rt - 0.38) / 0.07)));
+          g.beginPath(); g.arc(px, py, 3.2 - j * 0.45, 0, 6.28); g.fill();
+        }
+      }
+      // join trail
+      if (s.trail.length > 1) {
+        for (let j = 1; j < s.trail.length; j++) {
+          g.strokeStyle = rgba(s.rgb, (j / s.trail.length) * 0.7); g.lineWidth = 1 + j * 0.3;
+          g.beginPath(); g.moveTo(...s.trail[j - 1]); g.lineTo(...s.trail[j]); g.stroke();
+        }
+      }
+    }
+
+    // ---- the core: glow, particle sphere with the cube inside ----
+    const gr = g.createRadialGradient(ox, oy, 0, ox, oy, R * 1.9);
+    gr.addColorStop(0, rgba(col, 0.32 + energy * 0.15)); gr.addColorStop(0.45, rgba(col2, 0.12)); gr.addColorStop(1, rgba(col2, 0));
+    g.fillStyle = gr; g.beginPath(); g.arc(ox, oy, R * 1.9, 0, 6.28); g.fill();
+
+    // ---- energy field: particles stream over the sphere in swirling bands ----
+    // speed = game heat: calm between rounds, faster as the timer runs down, a surge while picks lock in.
+    // a match win blows the field outward for a moment, then it pulls back in
+    const surge = bump(rt, 0, 0.9), burst = kind === 'match' ? bump(rt, BEAT.verdict, 1.4) : 0;
+    const speed = 0.35 + energy * 0.7 + surge * 1.6;
+    flowT += dt * speed;
+    const shell = breath * (1 + burst * 0.35);
+    const front = [], back = [];
+    for (let pi = 0; pi < N; pi += lite ? 3 : 1) {       // slow pc: a third of the particles (each one = a stroke + a rect)
+      const pt = pts[pi];
+      if (!still) {
+        pt.ph += dt * speed * (0.55 + 0.45 * Math.cos(pt.th * 2 + pt.seed));          // bands flow around the sphere
+        pt.th += dt * speed * 0.35 * Math.sin(pt.ph * 2 + flowT * 0.6 + pt.seed);       // and weave up and down
+      }
+      const r = Math.sin(pt.th), x = Math.cos(pt.ph) * r, y = Math.cos(pt.th), z = Math.sin(pt.ph) * r;
+      const q = project(x, y, z, rot * 0.25, tilt);
+      const sx = ox + q.x * R * shell, sy = oy + q.y * R * shell, depth = (1 - q.z) / 2;   // depth 1 = front
+      const item = [pt, sx, sy, depth];
+      if (depth > 0.5) front.push(item); else back.push(item);
+    }
+    drawStreaks(back, col2);
+    // cube: flat and level, still; a match win spins it once so you can see it's a cube
+    if (result && result.round !== cubeRound) {
+      if (cubeRound !== null && result.match_winner) cubeSpinAt = t;
+      cubeRound = result.round;
+    }
+    const flare = kind === 'match' ? bump(rt, BEAT.verdict, 0.9) : 0;
+    drawCube(col, col2, breath, flare);
+    drawStreaks(front, col);
+    // field rim: a soft bright edge so the particles read as a shell of energy
+    const rim = g.createRadialGradient(ox, oy, R * shell * 0.8, ox, oy, R * shell * 1.12);
+    rim.addColorStop(0, rgba(col, 0)); rim.addColorStop(0.7, rgba(col, 0.1 + energy * 0.08 + burst * 0.2)); rim.addColorStop(1, rgba(col2, 0));
+    g.fillStyle = rim; g.beginPath(); g.arc(ox, oy, R * shell * 1.12, 0, 6.28); g.fill();
+
+    drawRing(col, rt, dt);
+
+    // ---- winner beams: smooth plasma curve from the core out to each round winner ----
+    if (result && result.match_winner && openAt <= resultAt && rt > BEAT.verdict && rt < BEAT.done + 0.4) {   // beam only to a match winner
+      const head = easeOut((rt - BEAT.verdict) / 0.35), fade = 1 - clamp((rt - BEAT.settle) / 0.7);
+      g.globalCompositeOperation = 'lighter';
+      for (const v of views) {
+        if (!champsOf(result).includes(v.s.name) || v.s.leaving) continue;   // beams only to who won the match
+        const ang = Math.atan2(v.y - oy, v.x - ox), seed = v.s.beamSeed || 0;
+        const p0 = [ox + Math.cos(ang) * R * 0.9, oy + Math.sin(ang) * R * 0.9], p3 = [v.x, v.y];
+        const nx = -(p3[1] - p0[1]), ny = p3[0] - p0[0], l = Math.hypot(nx, ny) || 1;
+        const w1 = Math.sin(t * 1.6 + seed) * 22, w2 = Math.sin(t * 1.3 + seed + 2) * 22;   // slow smooth sway, no jitter
+        const p1 = [p0[0] + (p3[0] - p0[0]) * 0.33 + nx / l * w1, p0[1] + (p3[1] - p0[1]) * 0.33 + ny / l * w1];
+        const p2 = [p0[0] + (p3[0] - p0[0]) * 0.66 + nx / l * w2, p0[1] + (p3[1] - p0[1]) * 0.66 + ny / l * w2];
+        const tail = head < 1 ? Math.max(0, head - 0.55) : 0;   // short travelling trail, then the full beam lingers
+        const steps = 24;
+        for (let j = 0; j < steps; j++) {
+          const u0 = j / steps, u1 = (j + 1) / steps;
+          if (u1 > head || u0 < tail) continue;
+          const a = bez(p0, p1, p2, p3, u0), b = bez(p0, p1, p2, p3, u1);
+          const bright = head < 1 ? clamp(1 - (head - u1) * 2.5) : 0.55 + 0.25 * Math.sin(t * 6 - u0 * 8);
+          g.strokeStyle = rgba(LIME, bright * fade); g.lineWidth = 3.5 * fade + 0.5;
+          g.beginPath(); g.moveTo(...a); g.lineTo(...b); g.stroke();
+        }
+        if (head < 1) {                                    // bright beam head
+          const hp = bez(p0, p1, p2, p3, head);
+          const hg = g.createRadialGradient(hp[0], hp[1], 0, hp[0], hp[1], 14);
+          hg.addColorStop(0, 'rgba(255, 255, 255, 0.9)'); hg.addColorStop(1, rgba(LIME, 0));
+          g.fillStyle = hg; g.beginPath(); g.arc(hp[0], hp[1], 14, 0, 6.28); g.fill();
+        }
+      }
+      g.globalCompositeOperation = 'source-over';
+    }
+
+    // ---- score beat: +1 for each winner, burst for the match winner ----
+    if (result && !fired.score && rt >= BEAT.score) {
+      fired.score = true;
+      for (const v of views) {
+        if (!result.winners.includes(v.s.name)) continue;
+        // +1 rises beside the card, on the side away from its plate
+        const c = Math.cos(v.s.ang), beside = Math.abs(c) > 0.55, side = beside ? -Math.sign(c) : 1;
+        floats.push({ x: v.x + side * (beside ? v.size / 2 + 18 : plateW / 2 + 18), y: v.y - 4, text: '+1', c: LIME, at: t, dur: 1.1 });
+        if (champsOf(result).includes(v.s.name)) {
+          for (let i = 0; i < 90; i++) {                   // confetti from the champion, gold + their color
+            const a = i / 90 * 6.28 + (i % 3) * 0.1, sp = 120 + (i * 53 % 220);
+            parts.push({ x: v.x, y: v.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 1.6, max: 1.6, c: i % 3 ? AMBER : v.s.rgb, size: 2.6, drag: 1.6, grav: 60 });
+          }
+        }
+      }
+    }
+
+    // cards + plates, back of the orbit first
+    views.sort((a, b) => a.z - b.z);
+    for (const v of views) {
+      drawSat(v.s, rt, v);
+      const [px, py] = platePos(v.s, v.x, v.y, v.size);
+      drawPlate(v.s, px, py, v, rt);
+    }
+
+    // ripples: big ones from the core = a ruling, small ones = a player docking after a join
+    ripples = ripples.filter(r => since(r.at) < (r.small ? 0.7 : 1.3));
+    for (const r of ripples) {
+      const age = since(r.at); if (age < 0) continue;
+      const life = 1 - age / (r.small ? 0.7 : 1.3);
+      g.strokeStyle = rgba(r.c, life * 0.8); g.lineWidth = 3 * life;
+      g.beginPath();
+      if (r.small) g.arc(r.x, r.y, 26 + age * 60, 0, 6.28);
+      else g.arc(ox, oy, R * (1 + easeOut(age / 1.3) * 2.6), 0, 6.28);
+      g.stroke();
+    }
+    // particles: debris from a leave, confetti from a match win
+    if (parts.length > 500) parts.splice(0, parts.length - 500);
+    parts = parts.filter(p => (p.life -= dt) > 0 && !still);
+    for (const p of parts) {
+      p.vx -= p.vx * p.drag * dt; p.vy -= p.vy * p.drag * dt; p.vy += (p.grav || 0) * dt;
+      p.x += p.vx * dt; p.y += p.vy * dt;
+      g.fillStyle = rgba(p.c, p.life / p.max);
+      g.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
+    }
+    // floating text: +1 for a point, "x left" for a leave
+    floats = floats.filter(f => since(f.at) < f.dur && !still);
+    for (const f of floats) {
+      const u = since(f.at) / f.dur;
+      g.font = '800 15px ui-monospace, Consolas, monospace'; g.textAlign = 'center';
+      g.fillStyle = rgba(f.c, 1 - easeIn(u));
+      g.fillText(f.text, f.x, f.y - easeOut(u) * 26);
+    }
+    if (packets.length) drawPackets();                     // learn mode only
+    // match banner over the core
+    const eb = since(resultAt);                            // real seconds, so the banner fits inside the 3.2 s match break
+    if (banner && eb > 0.9 && eb < 3.1) {
+      const u = eb - 0.9, a = clamp(u / 0.2) * (1 - clamp((u - 1.7) / 0.5)), sc = backOut(u / 0.45);
+      const ch = banner.names.length === 1 ? sats.get(banner.names[0]) : null;
+      g.save(); g.translate(ox, oy); g.scale(sc, sc); g.globalAlpha = a;
+      rr(-150, -36, 300, 72, 14); g.fillStyle = 'rgba(7, 9, 15, 0.82)'; g.fill();
+      g.strokeStyle = rgba(AMBER, 0.9); g.lineWidth = 1.5; g.stroke();
+      g.textAlign = 'center';
+      g.font = '800 24px ui-monospace, Consolas, monospace'; g.fillStyle = ch ? rgba(ch.rgb, 1) : rgba(AMBER, 1);
+      g.fillText('★ ' + fit(banner.names.join(' & ').toUpperCase(), 230), 0, -4);
+      g.font = '700 11px ui-monospace, Consolas, monospace'; g.fillStyle = rgba(AMBER, 1);
+      g.fillText((banner.names.length > 1 ? 'SHARE THE MATCH' : 'WINS THE MATCH') + ' · SCORES RESET', 0, 20);
+      g.restore(); g.globalAlpha = 1;
+    }
+    if (flash > 0) {                                       // ruling flash, like scai's ModeTransitionFlash
+      const f = g.createRadialGradient(ox, oy, 0, ox, oy, R * 3);
+      f.addColorStop(0, `rgba(255, 255, 255, ${flash * 0.3})`); f.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      g.fillStyle = f; g.fillRect(0, 0, W, H);
+    }
+  }
+
+  function loop(now) {
+    const raw = now - last, dt = Math.min(0.05, raw / 1000);
+    last = now; t += dt;
+    ema += (Math.min(raw, 200) - ema) * 0.1;                       // measure: slow frames -> switch to lite once
+    if (++nframes > 45 && ema > 24) goLite();
+    if (lite) {
+      acc += dt;
+      if (acc >= 1 / 20 - 0.002) { draw(Math.min(acc, 0.05)); acc = 0; }   // dt capped: the bar springs blow up above ~0.09          // 20 fps cap
+    } else draw(dt);
+    raf = requestAnimationFrame(loop);
+  }
+  // hidden tab: stop drawing entirely
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { cancelAnimationFrame(raf); raf = 0; }
+    else if (!still && !raf) { last = performance.now(); raf = requestAnimationFrame(loop); }
+  });
+  // my move button was clicked: flip my card to my pick with the magenta lock
+  function lock() {
+    if (openAt > resultAt) { lockAt = t; if (still) draw(0); }
+  }
+  resize();
+  if (!still) raf = requestAnimationFrame(loop);
+  return { update, lock, flow };
+})();
+
+tick();
+
+// ---- host settings. /admin/state answers only on the game PC (open the page at http://127.0.0.1:5000 there)
+const STYLE_NAMES = { off: 'Off', random: 'random', beat_last: 'beat last', markov: 'markov', frequency: 'frequency', genai: 'genai (needs LM Studio)' };
+function fillSelect(id, values, current, text) {
+  const s = $(id);
+  s.replaceChildren();
+  for (const v of values) {
+    const o = el('option', '', text ? text(v) : String(v));
+    o.value = v;
+    s.appendChild(o);
+  }
+  s.value = String(current);
+}
+let adminStatusTimer = 0;
+function adminStatus(text, kind) {
+  const s = $('adminstatus');
+  s.textContent = text;
+  s.className = kind || '';
+  clearTimeout(adminStatusTimer);          // the message goes away by itself (it used to stay forever)
+  if (text) adminStatusTimer = setTimeout(() => { s.textContent = ''; s.className = ''; }, kind === 'err' ? 8000 : 4000);
+}
+async function loadAdmin() {
+  try {
+    const res = await fetch('/admin/state');
+    if (!res.ok) return;                       // not the game PC: the panel stays hidden
+    const o = await res.json();
+    const range = r => Array.from({ length: r[1] - r[0] + 1 }, (_, i) => r[0] + i);
+    fillSelect('set-win', range(o.win_at_range), o.win_at);
+    fillSelect('set-secs', range(o.seconds_range), o.seconds);
+    const rows = $('botrows');
+    rows.replaceChildren();
+    for (const name of Object.keys(o.bots)) {
+      const row = el('div', 'botrow');
+      row.appendChild(el('span', 'label', name));
+      const sel = el('select');
+      sel.id = 'bot-' + name;
+      for (const v of ['off', ...o.styles]) {
+        const opt = el('option', '', STYLE_NAMES[v] || v);
+        opt.value = v;
+        sel.appendChild(opt);
+      }
+      sel.value = o.bots[name];
+      row.appendChild(sel);
+      rows.appendChild(row);
+    }
+    $('set-transport').value = o.transport || 'mqtt';
+    $('lossrow').hidden = o.transport !== 'udp';
+    $('set-loss').max = o.max_loss || 50;
+    $('set-loss').value = o.loss || 0; $('loss-val').textContent = (o.loss || 0) + '%';
+    $('admin').hidden = false;
+    $('hostlogin').hidden = true;
+  } catch (e) { /* no panel */ }
+}
+$('apply').addEventListener('click', async () => {
+  const bots = {};
+  for (const s of document.querySelectorAll('#botrows select')) bots[s.id.slice(4)] = s.value;
+  try {
+    await post('/admin/settings', { win_at: Number($('set-win').value), seconds: Number($('set-secs').value), bots });
+    adminStatus('applied: a fresh match is starting', 'ok');
+  } catch (e) { adminStatus(e.message, 'err'); }
+});
+// server mode: host login (the server sets an HttpOnly cookie; the password never stays in the page)
+async function hostLogin() {
+  try {
+    await post('/admin/login', { password: $('hostpw').value });
+    $('hostpw').value = '';
+    await loadAdmin();
+    if ($('admin').hidden) $('hoststatus').textContent = 'logged in, but the settings did not load: reload the page';
+  } catch (e) { $('hoststatus').textContent = e.message; $('hostpw').select(); }
+}
+$('hostgo').addEventListener('click', hostLogin);
+$('hostpw').addEventListener('keydown', e => { if (e.key === 'Enter') hostLogin(); });
+
+$('switch').addEventListener('click', async () => {
+  const t = $('set-transport').value;
+  try {
+    const r = await post('/admin/transport', { transport: t });
+    if (!r.restarting) { adminStatus('already running over ' + t.toUpperCase(), 'ok'); return; }
+    adminStatus('restarting the game over ' + t.toUpperCase() + '... the page reloads in a few seconds', 'ok');
+    switchingLook = true;                    // the game restarts anyway: no goodbye needed
+    setTimeout(() => location.reload(), 9000);
+  } catch (e) { adminStatus(e.message, 'err'); }
+});
+$('set-loss').addEventListener('input', () => { $('loss-val').textContent = $('set-loss').value + '%'; });
+$('set-loss').addEventListener('change', async () => {
+  try {
+    await post('/admin/loss', { loss: Number($('set-loss').value) });
+    adminStatus('packet loss set to ' + $('set-loss').value + '%', 'ok');
+  } catch (e) { adminStatus(e.message, 'err'); }
+});
+loadAdmin();
+
+// ---- the players' vote. a change needs most players to agree and starts after the match ends
+const OPP_NAMES = { all: 'all five bots', random: 'just random', beat_last: 'just beat last', markov: 'just markov', frequency: 'just frequency', genai: 'just genai' };
+let voteBuilt = false;
+function oppText(o) { return OPP_NAMES[o] || o; }
+function drawVote(d) {
+  const v = d.vote, box = $('vote');
+  if (!v || !v.enabled || !d.me) { box.hidden = true; return; }
+  box.hidden = false;
+  if (!voteBuilt) {                                   // build the choices once, so a tick never resets what you picked
+    const range = r => Array.from({ length: r[1] - r[0] + 1 }, (_, i) => r[0] + i);
+    fillSelect('v-win', range(v.win_at_range), d.state.win_at);
+    fillSelect('v-secs', range(v.seconds_range), d.round ? d.round.seconds : 8);
+    fillSelect('v-opp', v.opponents, 'all', oppText);
+    voteBuilt = true;
+  }
+  const p = v.proposal;
+  const picking = !p && !v.pending && v.wait === 0;
+  for (const id of ['v-win', 'v-secs', 'v-opp', 'v-propose']) $(id).disabled = !picking;
+  $('v-yes').hidden = !p;
+  $('v-yes').disabled = !!(p && p.voted);
+  let text;
+  if (p) text = p.by + ' suggests: first to ' + p.win_at + ', ' + p.seconds + ' s rounds, ' + oppText(p.opponents) + '. ' + p.yes + ' of ' + p.needed + ' yes needed, ' + p.left + ' s left.';
+  else if (v.pending) text = 'Voted: first to ' + v.pending.win_at + ', ' + v.pending.seconds + ' s rounds, ' + oppText(v.pending.opponents) + '. It starts when this match is won.';
+  else if (v.wait > 0) text = 'The next suggestion can be made in ' + v.wait + ' s.';
+  else text = 'Suggest new settings. Most players must say yes, and it starts after the current match.';
+  $('votetext').textContent = text;
+}
+$('v-propose').addEventListener('click', async () => {
+  try {
+    await post('/vote/propose', { token, win_at: Number($('v-win').value), seconds: Number($('v-secs').value), opponents: $('v-opp').value });
+    $('votestatus').textContent = ''; $('votestatus').className = '';
+  } catch (e) { $('votestatus').textContent = e.message; $('votestatus').className = 'err'; }
+});
+$('v-yes').addEventListener('click', async () => {
+  try {
+    await post('/vote/yes', { token });
+    $('votestatus').textContent = ''; $('votestatus').className = '';
+  } catch (e) { $('votestatus').textContent = e.message; $('votestatus').className = 'err'; }
+});
+
+setInterval(tick, 400);
+</script>
+</body>
+</html>

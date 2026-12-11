@@ -1,0 +1,83 @@
+# the server reads what players send and publishes rounds / results / state
+user server
+topic read rps/join/+
+topic read rps/moves/+
+topic read rps/leave/+
+topic write rps/round
+topic write rps/results
+topic write rps/state
+topic read rps/admin/settings
+# tcp / udp only: what the game server did on the network (learn mode) and the current loss setting
+topic write rps/net
+topic write rps/net/log
+
+# viewer = read-only spectator (evaluate.py)
+user viewer
+topic read rps/state
+
+# web = the scoreboard page, the gateway for people playing in the browser. mqtt wildcards can't say
+# "only names starting with web-", so the page itself refuses every name that has its own login here
+# (alice, server, mallory...) and names already in the game, and ties each player to a private token
+user web
+topic read rps/state
+# learn mode: the page reads joins, moves, leaves and bot reasons to time each round and explain the bots.
+# moves and reasons are held back on the server until the round is over, so no browser ever sees them early
+topic read rps/join/+
+topic read rps/moves/+
+topic read rps/leave/+
+topic read rps/why/+
+topic read rps/net
+topic read rps/net/log
+topic write rps/join/+
+topic write rps/moves/+
+topic write rps/leave/+
+# the host's settings (match length, round time, bot styles). the page only allows these from the game PC
+topic write rps/admin/settings
+topic write rps/admin/bot/+
+
+# everyone can read the game feed
+pattern read rps/round
+pattern read rps/results
+pattern read rps/state
+
+# players: each one can only publish under their OWN name. add a block per teammate
+user alice
+topic write rps/join/alice
+topic write rps/moves/alice
+topic write rps/leave/alice
+topic write rps/why/alice
+topic read rps/admin/bot/alice
+
+user bob
+topic write rps/join/bob
+topic write rps/moves/bob
+topic write rps/leave/bob
+topic write rps/why/bob
+topic read rps/admin/bot/bob
+
+user carol
+topic write rps/join/carol
+topic write rps/moves/carol
+topic write rps/leave/carol
+topic write rps/why/carol
+topic read rps/admin/bot/carol
+
+user dave
+topic write rps/join/dave
+topic write rps/moves/dave
+topic write rps/leave/dave
+topic write rps/why/dave
+topic read rps/admin/bot/dave
+
+user erin
+topic write rps/join/erin
+topic write rps/moves/erin
+topic write rps/leave/erin
+topic write rps/why/erin
+topic read rps/admin/bot/erin
+
+# mallory = the cheater demo account. she gets her own topics only
+user mallory
+topic write rps/join/mallory
+topic write rps/moves/mallory
+topic write rps/leave/mallory

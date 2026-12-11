@@ -1,0 +1,16 @@
+# same as SERVER-START.sh, for servers that use docker compose:  docker compose up -d --build
+services:
+  rps-arena:
+    build: .
+    image: rps-arena
+    container_name: rps-arena
+    restart: unless-stopped
+    ports:
+      - "${PORT:-5000}:5000"
+    volumes:
+      - rps-arena-data:/data
+    environment:
+      # leave empty to have one made up (it's printed in: docker logs rps-arena)
+      - RPS_HOST_PASSWORD=${RPS_HOST_PASSWORD:-}
+volumes:
+  rps-arena-data:

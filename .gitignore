@@ -1,0 +1,26 @@
+.pytest_cache/
+__pycache__/
+.tunnel.log
+broker/passwd
+broker/certs/*.key
+report/
+broker/broker.log
+.transport
+/passwd
+/mosquitto.conf
+/broker.log
+host_password.txt
+.restart
+host_secret
+build/
+dist/
+*.spec
+# kept on this pc only: not needed to play
+tests/
+results/
+cheater.py
+evaluate.py
+build_windows.py
+rps_app.py
+.idea/
+.play.pids

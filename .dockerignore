@@ -1,0 +1,24 @@
+# only what the game needs to run goes into the image
+tests/
+results/
+report/
+__pycache__/
+**/__pycache__/
+.pytest_cache/
+*.bat
+*.zip
+.git/
+.gitignore
+# secrets and per-run files: the container makes its own (selfsetup.py)
+broker/passwd
+broker/certs/*.key
+broker/broker.log
+passwd
+mosquitto.conf
+broker.log
+host_password.txt
+.transport
+.restart
+.play.pids
+.tunnel.log
+host_secret
